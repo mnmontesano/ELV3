@@ -29,6 +29,7 @@ function sliceBetween(startNeedle, endNeedle) {
 const source = `
 ${sliceBetween('        function normalizeDobCategory(value) {', '        function getCat5ExemptionLabel(device, machineType = \'\') {')}
 ${sliceBetween('        function isNotApplicableMapDevice(device) {', '        function getMapDeviceNotApplicableNote(device) {')}
+${sliceBetween('        function isWorkInProgressDevice(device) {', '        // WIP devices are not part of Ready/Not Ready')}
 ${sliceBetween('        function parseMapInspectionDate(value) {', '        function getMapDeviceTestingReadyDate(device) {')}
 ${sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint) {', '        function getMapDeviceReportSortRank(device, year, binHint) {')}
 ${sliceBetween('        function formatMapDobNotCompletedDate(date) {', '        function mapReviewMarkedScope(completionType) {')}
@@ -70,6 +71,7 @@ context.setGroups([
         address: '10 Open Street',
         devices: [
             elevator('1P100', { pvi: '2025-04-01', cat1: '2026-03-02', cat5: '2024-01-15' }),
+            elevator('1P150', { pvi: '2024-01-01', cat1: '2024-01-02', cat5: '2019-01-01' }, { device_status: 'Work in Progress' }),
             elevator('1P200', { pvi: '2026-05-01', cat1: '2026-05-02', cat5: '2026-05-03' }),
             elevator('1P300', { pvi: '2026-02-01', cat1: '2026-02-02', cat5: '2020-06-01' })
         ]
@@ -113,6 +115,14 @@ context.setGroups([
         devices: [
             elevator('1P800', {}, { device_status: 'REMOVED' })
         ]
+    },
+    {
+        key: '100007',
+        bin: '100007',
+        address: '7 Progress Place',
+        devices: [
+            elevator('1P900', {}, { device_status: 'WORK IN PROGRESS' })
+        ]
     }
 ]);
 
@@ -125,6 +135,7 @@ const byBin = Object.fromEntries(all.map(row => [row.bin, row]));
 
 assert.deepEqual(Object.keys(byBin).sort(), ['100001', '100003']);
 assert.deepEqual(byBin['100001'].devices.map(device => device.number), ['1P100', '1P300']);
+assert.ok(!byBin['100007'], 'a building with only work-in-progress devices is left off');
 assert.deepEqual(byBin['100001'].devices[0].pending, ['PVI']);
 assert.equal(byBin['100001'].devices[0].details[0].lastDate.slice(0, 4), '2025');
 assert.deepEqual(byBin['100001'].devices[1].pending, ['CAT 5']);
