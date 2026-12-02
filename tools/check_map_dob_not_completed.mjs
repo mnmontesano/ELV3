@@ -10,6 +10,14 @@ assert.match(html, /id="mcpDobNotCompleted"/);
 assert.match(html, /DOB Not Completed - <span id="mapDobNotCompletedCount">/);
 assert.match(html, /id="dobNotCompletedList"/);
 assert.match(html, /id="mapDobNotCompletedTypeFilter"/);
+assert.match(html, /id="mapDobNotCompletedMarkedFilter"/);
+assert.match(html, /<option value="marked">Marked Completed<\/option>/);
+assert.match(html, /<option value="unmarked">Not Marked Completed<\/option>/);
+assert.match(
+    html,
+    /\$\{scheduleHtml\}\s*<span style="display:block; font-size:0\.8em; opacity:0\.55; padding-left:22px;">\$\{escapeMapSuggestionHtml\(binLine\)\}/,
+    'the scheduled date is rendered under the address and above the BIN'
+);
 assert.match(html, /<option value="dob-not-completed">DOB Not Completed<\/option>/);
 assert.match(html, /function getMapDobNotCompletedBuildings/);
 assert.match(html, /function updateMapDobNotCompletedPanel/);
@@ -32,6 +40,7 @@ ${sliceBetween('        function isNotApplicableMapDevice(device) {', '        f
 ${sliceBetween('        function isWorkInProgressDevice(device) {', '        // WIP devices are not part of Ready/Not Ready')}
 ${sliceBetween('        function parseMapInspectionDate(value) {', '        function getMapDeviceTestingReadyDate(device) {')}
 ${sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint) {', '        function getMapDeviceReportSortRank(device, year, binHint) {')}
+${sliceBetween('        function formatMapTestDateRange(startDate, endDate) {', '        function getMapDobCompletionTimeframe(bin, type, year) {')}
 ${sliceBetween('        function formatMapDobNotCompletedDate(date) {', '        function mapReviewMarkedScope(completionType) {')}
 function findMapBinForDevice(device, binHint) { return binHint || ''; }
 function isMapDeviceCat5Bypassed() { return false; }
@@ -43,12 +52,27 @@ function getMapDevicePviBypassNote() { return ''; }
 let sourceGroups = [];
 function collectMapNoTestYetSourceGroups() { return sourceGroups; }
 function getMapHold() { return {}; }
-function getMapCompleted() { return {}; }
+let completedRecords = {};
+function getMapCompleted() { return completedRecords; }
+let scheduleRows = {};
+function getMapTypedScheduleRows(bin) { return (scheduleRows[String(bin)] || []).slice(); }
+function escapeMapSuggestionHtml(value) {
+    return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function escapeMapNoTestYetJsString(value) { return String(value || ''); }
+function isMapBinStoreKey(key) { return /^\\d{6,7}$/.test(String(key || '')); }
+function getMapCompletionKeyDisplayLabel(key) { return 'BIN ' + key; }
+function getSelectedMapViewFilter() { return 'all'; }
 this.getMapDobNotCompletedBuildings = getMapDobNotCompletedBuildings;
 this.mapDobNotCompletedTestMatchesFilter = mapDobNotCompletedTestMatchesFilter;
 this.formatMapDobNotCompletedCopyText = formatMapDobNotCompletedCopyText;
 this.getMapDeviceReportPendingTests = getMapDeviceReportPendingTests;
+this.getMapDobNotCompletedScheduleLines = getMapDobNotCompletedScheduleLines;
+this.renderMapDobNotCompletedScheduleHtml = renderMapDobNotCompletedScheduleHtml;
+this.updateMapDobNotCompletedPanel = updateMapDobNotCompletedPanel;
 this.setGroups = function(value) { sourceGroups = value; };
+this.setCompleted = function(value) { completedRecords = value; };
+this.setSchedules = function(value) { scheduleRows = value; };
 `;
 
 const context = vm.createContext({});
@@ -166,5 +190,74 @@ assert.equal(context.mapDobNotCompletedTestMatchesFilter('CAT 5', 'all'), true);
 const copied = context.formatMapDobNotCompletedCopyText(pviOnly);
 assert.match(copied, /^Device\tMissing\tBuilding\tBIN/);
 assert.match(copied, /1P100\tPVI\t10 Open Street\t100001/);
+
+context.setCompleted({ '100001': { status: 'Completed', address: '10 Open Street' } });
+const markedOnly = plain(context.getMapDobNotCompletedBuildings(year, 'all', null, 'marked'));
+assert.deepEqual(markedOnly.map(row => row.bin), ['100001']);
+assert.equal(markedOnly[0].markedCompleted, true);
+const unmarkedOnly = plain(context.getMapDobNotCompletedBuildings(year, 'all', null, 'unmarked'));
+assert.deepEqual(unmarkedOnly.map(row => row.bin), ['100003']);
+assert.equal(unmarkedOnly[0].markedCompleted, false);
+const both = plain(context.getMapDobNotCompletedBuildings(year, 'all', null, 'all'));
+assert.deepEqual(both.map(row => row.bin).sort(), ['100001', '100003']);
+
+context.setSchedules({
+    '100001': [
+        { type: 'pvi', date: '2026-12-20' },
+        { type: 'category', date: '2026-12-15' }
+    ]
+});
+const scheduleLines = plain(context.getMapDobNotCompletedScheduleLines('100001'));
+assert.deepEqual(scheduleLines.map(line => `${line.label} ${line.date}`), ['CATEGORY 2026-12-15', 'PVI 2026-12-20']);
+assert.equal(context.getMapDobNotCompletedScheduleLines('100003').length, 0);
+const scheduleHtml = String(context.renderMapDobNotCompletedScheduleHtml(scheduleLines));
+assert.match(scheduleHtml, /class="map-dob-not-completed-schedule"/);
+assert.match(scheduleHtml, /Scheduled CATEGORY · Tue, Dec 15, 2026<br>Scheduled PVI · Sun, Dec 20, 2026/);
+assert.equal(context.renderMapDobNotCompletedScheduleHtml([]), '');
+
+const elements = {};
+function makeEl(id) {
+    return { id, value: id === 'mapDobNotCompletedTypeFilter' || id === 'mapDobNotCompletedMarkedFilter' ? 'all' : '', innerHTML: '', textContent: '', style: {} };
+}
+context.document = {
+    getElementById(id) {
+        if (!elements[id]) elements[id] = makeEl(id);
+        return elements[id];
+    }
+};
+context.window = { lastBulkSearchResults: { binGroups: { '100001': {}, '100003': {} } } };
+context.updateMapDobNotCompletedPanel();
+const panelHtml = String(elements.dobNotCompletedList.innerHTML);
+function cardForBin(bin) {
+    const marker = `data-bin="${bin}"`;
+    const start = panelHtml.indexOf(marker);
+    assert.ok(start >= 0, `missing card for ${bin}`);
+    const next = panelHtml.indexOf('data-bin="', start + marker.length);
+    return panelHtml.slice(start, next === -1 ? undefined : next);
+}
+const scheduledCard = cardForBin('100001');
+const addressAt = scheduledCard.indexOf('text-decoration:underline dotted');
+const scheduleAt = scheduledCard.indexOf('map-dob-not-completed-schedule');
+const binAt = scheduledCard.indexOf('BIN 100001');
+assert.ok(addressAt >= 0 && scheduleAt > addressAt && binAt > scheduleAt, 'scheduled dates sit under the address and above the BIN');
+assert.match(scheduledCard, /Scheduled CATEGORY · Tue, Dec 15, 2026/);
+assert.match(scheduledCard, /Scheduled PVI · Sun, Dec 20, 2026/);
+assert.match(scheduledCard, /Marked completed/);
+const unscheduledCard = cardForBin('100003');
+assert.equal(unscheduledCard.includes('map-dob-not-completed-schedule'), false);
+assert.ok(unscheduledCard.indexOf('text-decoration:underline dotted') < unscheduledCard.indexOf('BIN 100003'));
+
+elements.mapDobNotCompletedMarkedFilter.value = 'marked';
+context.updateMapDobNotCompletedPanel();
+assert.match(String(elements.dobNotCompletedList.innerHTML), /10 Open Street/);
+assert.equal(String(elements.dobNotCompletedList.innerHTML).includes('3 Conveyor Court'), false);
+assert.equal(String(elements.mapDobNotCompletedCount.textContent), '1');
+assert.match(String(elements.dobNotCompletedStatus.innerHTML), /Showing marked completed only/);
+
+elements.mapDobNotCompletedMarkedFilter.value = 'unmarked';
+context.updateMapDobNotCompletedPanel();
+assert.equal(String(elements.dobNotCompletedList.innerHTML).includes('10 Open Street'), false);
+assert.match(String(elements.dobNotCompletedList.innerHTML), /3 Conveyor Court/);
+assert.match(String(elements.dobNotCompletedStatus.innerHTML), /not marked completed/);
 
 console.log('DOB Not Completed checks passed');
