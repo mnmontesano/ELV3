@@ -1691,7 +1691,7 @@
                             </div>
                             <div class="mcp-body" id="mcpDobNotCompleted">
                                 <p class="mcp-desc" style="font-size:0.94em; line-height:1.5; opacity:0.82;">
-                                    Buildings where a DOB Info Update still does not show this calendar year’s test as completed. A device is listed when a required PVI, CAT 1, or CAT 5 date from DOB is missing, or the date on file is from an earlier year. CAT 5 is listed only when it is due this year. Bypassed tests, devices marked N/A, and devices labeled Work in Progress are left off. Show on MAP can be clicked again to restore the previous map view. Copy All Devices copies each remaining device with the missing test, building name, and BIN.
+                                    Buildings where a DOB Info Update still does not show this calendar year’s test as completed. A device is listed when a required PVI, CAT 1, or CAT 5 date from DOB is missing, or the date on file is from an earlier year. CAT 5 is listed only when it is due this year. Bypassed tests, devices marked N/A, and devices labeled Work in Progress are left off. Marked completed can show only buildings you have marked completed, or only buildings you have not. A scheduled test date is listed under the address when the building has one. Show on MAP can be clicked again to restore the previous map view. Copy All Devices copies each remaining device with the missing test, building name, and BIN.
                                 </p>
                                 <div id="dobNotCompletedStatus" style="padding:8px 10px; margin-bottom:8px; border-radius:6px; border:1px solid rgba(13,110,253,0.28); background:rgba(13,110,253,0.08); color:var(--text-color); font-size:0.9em; line-height:1.45;"></div>
                                 <label for="mapDobNotCompletedTypeFilter" style="display:block; font-size:0.92em; font-weight:700; color:var(--text-color); margin-bottom:5px;">Missing DOB completion</label>
@@ -1702,7 +1702,13 @@
                                     <option value="cat1">CAT 1</option>
                                     <option value="cat5">CAT 5</option>
                                 </select>
-                                <input type="text" id="dobNotCompletedSearchInput" class="mcp-search-input" placeholder="🔍 Search by address, BIN, or device..."
+                                <label for="mapDobNotCompletedMarkedFilter" style="display:block; font-size:0.92em; font-weight:700; color:var(--text-color); margin-bottom:5px;">Marked completed</label>
+                                <select id="mapDobNotCompletedMarkedFilter" onchange="onMapDobNotCompletedFilterChange()" style="width:100%; padding:7px 9px; border-radius:5px; border:1px solid var(--input-border); background:var(--panel-bg); color:var(--text-color); font-size:1em; font-weight:600; box-sizing:border-box; margin-bottom:8px;">
+                                    <option value="all">All buildings</option>
+                                    <option value="marked">Marked Completed</option>
+                                    <option value="unmarked">Not Marked Completed</option>
+                                </select>
+                                <input type="text" id="dobNotCompletedSearchInput" class="mcp-search-input" placeholder="🔍 Search by address, BIN, device, or date..."
                                        oninput="filterMcpBinRowList('dobNotCompletedList', this.value)">
                                 <div id="dobNotCompletedList" style="max-height: 320px; overflow-y: auto; margin-bottom: 8px;">
                                     <div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No buildings are missing a DOB completion</div>
@@ -2113,7 +2119,7 @@
                                     <li>Text View lists the locations currently drawn on the map after the Map view filter, including Hide Scheduled Test Dates &amp; Completed Jobs, as readable text you can copy, or export to Excel or CSV</li>
                                     <li>Address Codes adds a code number to a map address. It shows on that address in the popup, and it is saved in the map file. Paste address and code rows to add many at once. Show addresses with no codes filters the map to addresses that still need a code</li>
                                     <li>No Test Yet lists devices with no Category or PVI this year and counts down days left to finish both tests 91 days apart</li>
-                                    <li>DOB Not Completed lists buildings where a DOB Info Update still does not show a required PVI, CAT 1, or due CAT 5 as completed for this calendar year. Work in Progress devices are left off</li>
+                                    <li>DOB Not Completed lists buildings where a DOB Info Update still does not show a required PVI, CAT 1, or due CAT 5 as completed for this calendar year. Work in Progress devices are left off. Filter by marked completed, and a scheduled date is shown under the address when the building has one</li>
                                     <li>Disregard in No Test Yet hides only that device from the list and map highlight; other devices at the same building stay visible</li>
                                     <li>Copy on a No Test Yet building copies that building's devices; Copy All Devices copies every remaining device across all buildings</li>
                                     <li>Starting June 1, buildings with no test yet this year show as deep red markers</li>
@@ -33803,6 +33809,26 @@
             return 'all';
         }
 
+        function getMapDobNotCompletedMarkedFilter() {
+            if (typeof document === 'undefined') return 'all';
+            const select = document.getElementById('mapDobNotCompletedMarkedFilter');
+            const value = select ? String(select.value || '') : 'all';
+            if (value === 'marked' || value === 'unmarked') return value;
+            return 'all';
+        }
+
+        function mapDobNotCompletedMatchesMarkedFilter(markedCompleted, filter) {
+            if (filter === 'marked') return !!markedCompleted;
+            if (filter === 'unmarked') return !markedCompleted;
+            return true;
+        }
+
+        function getMapDobNotCompletedMarkedEmptyLead(filter) {
+            if (filter === 'marked') return 'No buildings marked completed are';
+            if (filter === 'unmarked') return 'No buildings that are not marked completed are';
+            return 'No buildings are';
+        }
+
         function getMapDobNotCompletedFilterLabel(filter) {
             if (filter === 'pvi') return 'PVI';
             if (filter === 'cat1') return 'CAT 1';
@@ -33843,9 +33869,12 @@
             };
         }
 
-        function getMapDobNotCompletedBuildings(year, filter, sourceView) {
+        function getMapDobNotCompletedBuildings(year, filter, sourceView, markedFilter) {
             const targetYear = Number(year) || new Date().getFullYear();
             const typeFilter = filter || 'all';
+            const marked = markedFilter == null || markedFilter === ''
+                ? getMapDobNotCompletedMarkedFilter()
+                : markedFilter;
             const view = sourceView || null;
             const hold = view && view.hold ? view.hold : (typeof getMapHold === 'function' ? getMapHold() : {});
             const completed = view && view.completed ? view.completed : (typeof getMapCompleted === 'function' ? getMapCompleted() : {});
@@ -33866,11 +33895,50 @@
                     isHold: !!(hold && (hold[bin] || hold[group.key])),
                     markedCompleted
                 };
-            }).filter(Boolean).sort((a, b) => {
+            }).filter(Boolean).filter(row => mapDobNotCompletedMatchesMarkedFilter(row.markedCompleted, marked)).sort((a, b) => {
                 if (a.markedCompleted !== b.markedCompleted) return a.markedCompleted ? -1 : 1;
                 if (a.isHold !== b.isHold) return a.isHold ? 1 : -1;
                 return String(a.address || a.bin || a.key).localeCompare(String(b.address || b.bin || b.key), undefined, { numeric: true, sensitivity: 'base' });
             });
+        }
+
+        function getMapDobNotCompletedScheduleLines(bin, altKey) {
+            if (typeof getMapTypedScheduleRows !== 'function') return [];
+            const keys = [];
+            [bin, altKey].forEach(value => {
+                const key = String(value || '').trim();
+                if (key && !keys.includes(key)) keys.push(key);
+            });
+            const rows = [];
+            const seen = new Set();
+            keys.forEach(key => {
+                getMapTypedScheduleRows(key).forEach(row => {
+                    if (!row || !row.date) return;
+                    const id = `${row.type || ''}:${row.date}`;
+                    if (seen.has(id)) return;
+                    seen.add(id);
+                    rows.push(row);
+                });
+            });
+            return rows.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.type || '').localeCompare(String(b.type || ''))).map(row => {
+                const label = typeof mapAvailabilityScheduleTypeLabel === 'function'
+                    ? mapAvailabilityScheduleTypeLabel(row.type)
+                    : (row.type === 'pvi' ? 'PVI' : row.type === 'category' ? 'CATEGORY' : 'UNSPECIFIED');
+                const display = typeof formatMapTestDateRange === 'function'
+                    ? formatMapTestDateRange(row.date, row.endDate)
+                    : String(row.date);
+                return { type: row.type || '', date: row.date, label, display };
+            });
+        }
+
+        function renderMapDobNotCompletedScheduleHtml(lines) {
+            const list = (Array.isArray(lines) ? lines : []).filter(line => line && line.display);
+            if (!list.length) return '';
+            const html = list.map(line => {
+                const typed = line.label && line.label !== 'UNSPECIFIED' ? `${line.label} · ` : '';
+                return escapeMapSuggestionHtml(`Scheduled ${typed}${line.display}`);
+            }).join('<br>');
+            return `<span class="map-dob-not-completed-schedule" style="display:block; font-size:0.8em; line-height:1.35; color:#1a73e8; font-weight:700; padding-left:22px;">${html}</span>`;
         }
 
         function renderMapDobNotCompletedDetail(detail) {
@@ -33887,7 +33955,8 @@
 
             const year = new Date().getFullYear();
             const filter = getMapDobNotCompletedTypeFilter();
-            const rows = getMapDobNotCompletedBuildings(year, filter);
+            const markedFilter = getMapDobNotCompletedMarkedFilter();
+            const rows = getMapDobNotCompletedBuildings(year, filter, null, markedFilter);
             const deviceCount = rows.reduce((sum, row) => sum + row.deviceCount, 0);
             const testCounts = { 'PVI': 0, 'CAT 1': 0, 'CAT 5': 0 };
             rows.forEach(row => row.devices.forEach(device => {
@@ -33903,10 +33972,11 @@
                 const updateNote = dobUpdated
                     ? ` Last DOB update: ${dobUpdated}.`
                     : ' Run DOB Info Update to refresh the filed dates.';
+                const emptyLead = getMapDobNotCompletedMarkedEmptyLead(markedFilter);
                 if (!hasMapData) {
                     statusEl.textContent = 'Load map buildings to compare DOB filed dates for this calendar year.';
                 } else if (rows.length === 0) {
-                    statusEl.textContent = `No buildings are missing a ${year} ${getMapDobNotCompletedFilterLabel(filter)} completion from DOB.${updateNote}`;
+                    statusEl.textContent = `${emptyLead} missing a ${year} ${getMapDobNotCompletedFilterLabel(filter)} completion from DOB.${updateNote}`;
                 } else {
                     const buildingLabel = `${rows.length} building${rows.length !== 1 ? 's' : ''}`;
                     const deviceLabel = `${deviceCount} device${deviceCount !== 1 ? 's' : ''}`;
@@ -33914,13 +33984,18 @@
                     if (filter === 'all' || filter === 'pvi') parts.push(`${testCounts['PVI']} PVI`);
                     if (filter === 'all' || filter === 'category' || filter === 'cat1') parts.push(`${testCounts['CAT 1']} CAT 1`);
                     if (filter === 'all' || filter === 'category' || filter === 'cat5') parts.push(`${testCounts['CAT 5']} CAT 5`);
-                    statusEl.innerHTML = `<strong style="color:#0d6efd;">${buildingLabel}</strong> still missing a ${year} DOB completion · <strong>${deviceLabel}</strong> · ${parts.join(' · ')}.${updateNote}`;
+                    const showing = markedFilter === 'marked'
+                        ? ' Showing marked completed only.'
+                        : markedFilter === 'unmarked'
+                            ? ' Showing buildings that are not marked completed.'
+                            : '';
+                    statusEl.innerHTML = `<strong style="color:#0d6efd;">${buildingLabel}</strong> still missing a ${year} DOB completion · <strong>${deviceLabel}</strong> · ${parts.join(' · ')}.${showing}${updateNote}`;
                 }
             }
 
             if (rows.length === 0) {
                 const emptyMsg = hasMapData
-                    ? `No buildings are missing a ${year} ${getMapDobNotCompletedFilterLabel(filter)} date from DOB`
+                    ? `${getMapDobNotCompletedMarkedEmptyLead(markedFilter)} missing a ${year} ${getMapDobNotCompletedFilterLabel(filter)} date from DOB`
                     : 'Load map buildings to check DOB completions';
                 listEl.innerHTML = `<div style="font-size:1em; opacity:0.6; text-align:center; padding:8px;">${emptyMsg}</div>`;
             } else {
@@ -33928,7 +34003,14 @@
                     const key = row.key || row.bin;
                     const locationJs = escapeMapNoTestYetJsString(key);
                     const addrEsc = escapeMapSuggestionHtml(row.address || '');
-                    const filterText = row.devices.map(device => device.number + ' ' + device.type + ' ' + device.pending.join(' ')).join(' ');
+                    const scheduleLines = getMapDobNotCompletedScheduleLines(row.bin, key);
+                    const scheduleHtml = renderMapDobNotCompletedScheduleHtml(scheduleLines);
+                    const scheduleFilter = scheduleLines.map(line => `${line.label} ${line.display} ${line.date}`).join(' ');
+                    const filterText = [
+                        row.devices.map(device => device.number + ' ' + device.type + ' ' + device.pending.join(' ')).join(' '),
+                        scheduleFilter,
+                        row.markedCompleted ? 'marked completed' : 'not marked completed'
+                    ].filter(Boolean).join(' ');
                     const deviceRows = row.devices.map(device => {
                         const detailLines = (device.details || []).map(detail =>
                             `<span style="display:block; color:var(--text-color); opacity:0.78; font-weight:600;">${escapeMapSuggestionHtml(renderMapDobNotCompletedDetail(detail))}</span>`
@@ -33958,6 +34040,7 @@
                                         <span style="color:#0d6efd; font-weight:700; flex-shrink:0;">📅</span>
                                         <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; text-decoration:underline dotted;">${escapeMapSuggestionHtml(addressLabel)}</span>
                                     </span>
+                                    ${scheduleHtml}
                                     <span style="display:block; font-size:0.8em; opacity:0.55; padding-left:22px;">${escapeMapSuggestionHtml(binLine)} · ${row.deviceCount} device${row.deviceCount !== 1 ? 's' : ''} missing a ${year} DOB date</span>
                                     ${flagLine}
                                 </span>
@@ -34053,7 +34136,10 @@
         function toggleMapDobNotCompletedShowOnMap() {
             const rows = getMapDobNotCompletedBuildings(new Date().getFullYear(), getMapDobNotCompletedTypeFilter());
             if (rows.length === 0) {
-                showMapNotification('No buildings are missing a DOB completion for this year', '#27ae60');
+                showMapNotification(
+                    `${getMapDobNotCompletedMarkedEmptyLead(getMapDobNotCompletedMarkedFilter())} missing a DOB completion for this year`,
+                    '#27ae60'
+                );
                 return;
             }
             if (!buildingMap || !Array.isArray(mapMarkers)) {
