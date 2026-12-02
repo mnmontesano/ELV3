@@ -1554,7 +1554,7 @@
                                     <button type="button" onclick="clearTestDatesDayFilter()" title="Show all scheduled dates" class="mcp-btn" style="width:auto; margin:0; padding:7px 10px; color:var(--text-color); font-weight:700; white-space:nowrap;">All</button>
                                 </div>
                                 <div id="testDatesDayFilterStatus" style="display:none; padding:7px 9px; margin-bottom:8px; border-radius:6px; border:1px solid rgba(26,115,232,0.28); background:rgba(26,115,232,0.08); color:var(--text-color); font-size:0.9em; line-height:1.4;"></div>
-                                <input type="text" id="testDatesSearchInput" class="mcp-search-input" placeholder="🔍 Search by address, BIN, or date..."
+                                <input type="text" id="testDatesSearchInput" class="mcp-search-input" placeholder="🔍 Search by address, AKA, BIN, or date..."
                                        oninput="filterMcpBinRowList('testDatesPanelList', this.value)">
                                 <div id="testDatesPanelList" style="max-height: 260px; overflow-y: auto; margin-bottom: 8px;">
                                     <div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No scheduled test dates</div>
@@ -30389,18 +30389,31 @@
                             <div style="padding-top:3px;">${renderedDateRows.slice(3).join('')}</div>
                         </details>`;
 
-                const datesForFilter = typedRows.map(row => `${row.date} ${row.type === 'category' ? 'category cat' : row.type === 'pvi' ? 'pvi' : 'unspecified'}`).join(' ').replace(/"/g, '&quot;');
-                const addrForData = (address || '').replace(/"/g, '&quot;');
+                const akaNames = typeof getMapAddressAliasNamesForBin === 'function'
+                    ? getMapAddressAliasNamesForBin(bin)
+                    : [];
+                const akaHtml = akaNames.length
+                    ? `<div class="settings-unscheduled-aka" style="margin-top:2px; white-space:normal;"><span class="settings-unscheduled-aka-label">AKA</span> ${escapeMapSuggestionHtml(akaNames.join(' · '))}</div>`
+                    : '';
+                const addressHtml = address
+                    ? escapeMapSuggestionHtml(address)
+                    : `<span style="opacity:0.55">BIN ${escapeMapSuggestionHtml(bin)}</span>`;
+                const datesForFilter = typedRows.map(row => `${row.date} ${row.type === 'category' ? 'category cat' : row.type === 'pvi' ? 'pvi' : 'unspecified'}`).join(' ');
+                const filterText = escapeMapSuggestionHtml([datesForFilter, akaNames.join(' ')].filter(Boolean).join(' '));
+                const addrForData = escapeMapSuggestionHtml(address || '');
                 const scheduleCountLabel = selectedDay
                     ? `${typedRows.length} schedule${typedRows.length !== 1 ? 's' : ''}`
                     : `${sortedDates.length} date${sortedDates.length !== 1 ? 's' : ''}`;
-                return `<div data-bin="${bin}" data-address="${addrForData}" data-filter-text="${datesForFilter}" style="margin-bottom:10px; border-radius:7px; border:1px solid ${headerBorder}; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.12);">
-                    <div style="padding:9px 11px; background:${headerBg}; display:flex; align-items:center; gap:7px;">
-                        <span style="font-size:1.05em; color:${headerIconColor}; flex-shrink:0;">📍</span>
-                        <span style="font-size:1.02em; font-weight:750; line-height:1.3; color:var(--text-color); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; text-decoration:underline dotted;" title="Click to view on map" onclick="flyToMapBuilding('${bin}')">
-                            ${address || '<span style="opacity:0.55">BIN ' + bin + '</span>'}
-                        </span>
-                        <span style="font-size:0.88em; opacity:0.78; font-weight:650; flex-shrink:0;">${scheduleCountLabel}</span>
+                return `<div data-bin="${escapeMapSuggestionHtml(bin)}" data-address="${addrForData}" data-filter-text="${filterText}" style="margin-bottom:10px; border-radius:7px; border:1px solid ${headerBorder}; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.12);">
+                    <div style="padding:9px 11px; background:${headerBg}; display:flex; align-items:flex-start; gap:7px;">
+                        <span style="font-size:1.05em; color:${headerIconColor}; flex-shrink:0; line-height:1.35;">📍</span>
+                        <div style="flex:1; min-width:0; cursor:pointer;" title="Click to view on map" onclick="flyToMapBuilding('${bin}')">
+                            <div style="font-size:1.02em; font-weight:750; line-height:1.3; color:var(--text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:underline dotted;">
+                                ${addressHtml}
+                            </div>
+                            ${akaHtml}
+                        </div>
+                        <span style="font-size:0.88em; opacity:0.78; font-weight:650; flex-shrink:0; line-height:1.35; padding-top:1px;">${scheduleCountLabel}</span>
                     </div>
                     <div style="padding:9px; background:var(--input-bg);">
                         ${dateRows}
