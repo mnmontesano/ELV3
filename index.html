@@ -15,7 +15,7 @@
     </script>
     <title>Vertical Terminal</title>
     <link rel="icon" type="image/png" href="logo.png">
-    <link rel="stylesheet" href="styles.css?v=20261216-month-grid">
+    <link rel="stylesheet" href="styles.css?v=20261216-filter-funnel">
     <!-- Pinned, locally hosted libraries for user-supplied document parsing. -->
     <script src="vendor/pdf-lib/pdf-lib.min.js?v=1.17.1"></script>
     
@@ -1242,41 +1242,48 @@
                     <div id="mapCanvasWrapper" style="flex: 1; min-width: 0; min-height: 400px; position: relative;">
                         <!-- Floating search controls -->
                         <div id="mapSearchRow" style="display: flex; align-items: center; gap: 5px; padding: 8px 10px; flex-wrap: wrap;">
-                            <div style="display: flex; align-items: center; gap: 5px; flex: 0 1 310px; min-width: 170px; max-width: 310px;">
-                                <div style="display: flex; flex: 1; border: 1px solid var(--input-border); border-radius: 5px; background: var(--input-bg); overflow: hidden;">
-                                    <input type="text" id="mapSearchInput" placeholder="Search address, BIN, or device #..."
-                                           style="flex: 1; min-width: 0; padding: 3px 7px; border: none; background: transparent; color: var(--text-color); font-size: 0.74em; outline: none;"
+                            <button type="button" id="mapSearchToggle" class="map-lookup-toggle" aria-expanded="false" aria-controls="mapSearchInput" aria-label="Search map" title="Search map by address, BIN, or device number" onclick="toggleMapLookup(this)">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                            </button>
+                            <button type="button" id="mapAddToggle" class="map-lookup-toggle" aria-expanded="false" aria-controls="additionalLocationInput" aria-label="Add device or location" title="Add device or location" onclick="toggleMapLookup(this)">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+                            </button>
+                            <button type="button" id="mapFilterToggle" class="map-lookup-toggle" aria-expanded="false" aria-controls="mapMonthFilterStatus" aria-label="Map filters" title="Map filters" onclick="setMapFilterPanel(this.getAttribute('aria-expanded') !== 'true')">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 9v6l-4 2v-8z"/></svg>
+                                <span id="mapFilterCount" aria-hidden="true"></span>
+                            </button>
+                            <div class="map-lookup-field" hidden>
+                                <div>
+                                    <input type="text" id="mapSearchInput" placeholder="Search address, BIN, or device #…" aria-label="Search address, BIN, or device number"
                                            onkeyup="if(event.key === 'Enter') searchMapBuildings()">
-                                    <button onclick="searchMapBuildings()" title="Search" style="background: var(--input-bg); border: none; border-left: 1px solid var(--input-border); cursor: pointer; padding: 3px 7px; color: var(--text-color); font-size: 0.78em; display: flex; align-items: center;">🔍</button>
+                                    <button type="button" onclick="searchMapBuildings()" title="Search">Search</button>
                                 </div>
-                                <button onclick="clearMapSearch()" title="Clear search" style="background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 5px; padding: 3px 7px; cursor: pointer; color: var(--text-color); font-size: 0.74em; white-space: nowrap;">Clear</button>
+                                <button type="button" onclick="clearMapSearch(); closeMapLookup()" title="Clear search">Clear</button>
                             </div>
-                            <div style="display: flex; align-items: center; gap: 5px; flex: 0 1 310px; min-width: 170px; max-width: 310px;">
-                                <div style="display: flex; flex: 1; border: 1px solid var(--input-border); border-radius: 5px; background: var(--input-bg); overflow: hidden;">
-                                    <input type="text" id="additionalLocationInput" placeholder="Add location: address, BIN, or device #..."
-                                           style="flex: 1; min-width: 0; padding: 3px 7px; border: none; background: transparent; color: var(--text-color); font-size: 0.74em; outline: none;"
+                            <div class="map-lookup-field" hidden>
+                                <div>
+                                    <input type="text" id="additionalLocationInput" placeholder="Add address, BIN, or device #…" aria-label="Add address, BIN, or device number"
                                            onkeyup="if(event.key === 'Enter') addAdditionalLocation()">
-                                    <button onclick="addAdditionalLocation()" title="Add location" style="background: var(--input-bg); border: none; border-left: 1px solid var(--input-border); cursor: pointer; padding: 3px 7px; color: var(--text-color); font-size: 0.78em; display: flex; align-items: center;">➕</button>
+                                    <button type="button" onclick="addAdditionalLocation()" title="Add location">Add</button>
                                 </div>
-                                <button onclick="clearAdditionalLocationInput()" title="Clear location" style="background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 5px; padding: 3px 7px; cursor: pointer; color: var(--text-color); font-size: 0.74em; white-space: nowrap;">Clear</button>
+                                <button type="button" onclick="clearAdditionalLocationInput(); closeMapLookup()" title="Clear location">Clear</button>
                             </div>
-                            <style>
-                                #mapMonthFilterStatus > summary { list-style: none; }
-                                #mapMonthFilterStatus > summary::-webkit-details-marker { display: none; }
-                                #mapMonthFilterStatus > summary .map-filter-status-arrow { display: inline-block; transition: transform 0.15s ease; }
-                                #mapMonthFilterStatus[open] > summary .map-filter-status-arrow { transform: rotate(180deg); }
-                            </style>
-                            <details id="mapMonthFilterStatus" style="display: none; border-radius: 6px; background: #1e7a46; border: 1px solid #2ea35d; border-left: 3px solid #6ee7a0; color: #fff; font-size: 0.8em; line-height: 1.25; font-weight: 700; box-shadow: 0 1px 5px rgba(0,0,0,0.14);">
-                                <summary style="cursor: pointer; padding: 4px 8px; user-select: none; display: flex; align-items: center; gap: 6px;">
-                                    <span class="map-filter-status-arrow" aria-hidden="true" style="font-size: 0.75em; opacity: 0.9;">▼</span>
-                                    <span>Filters Active</span>
-                                    <span id="mapMonthFilterStatusSummary" style="font-weight: 600; opacity: 0.95;"></span>
-                                </summary>
-                                <div id="mapMonthFilterStatusDetails" style="padding: 2px 8px 6px 22px; font-weight: 600; opacity: 0.95;"></div>
-                            </details>
                             <div id="mapSearchSuggestions" style="display: none; width: 100%; margin-top: 2px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--panel-bg); padding: 6px;"></div>
                             <div id="additionalLocationSuggestions" style="display: none; width: 100%; margin-top: 2px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--panel-bg); padding: 6px;"></div>
                         </div>
+                        <section id="mapMonthFilterStatus" aria-labelledby="mapFilterTitle" hidden>
+                            <header>
+                                <strong id="mapFilterTitle">Map filters</strong>
+                                <button type="button" class="map-filter-close" aria-label="Close filters" onclick="setMapFilterPanel(false, true)">×</button>
+                            </header>
+                            <div id="mapMonthFilterStatusDetails"></div>
+                            <div class="map-filter-add">
+                                <button type="button" id="mapFilterAddView" onclick="editActiveMapFilter('view')">+ Map view</button>
+                                <button type="button" id="mapFilterAddMonths" onclick="editActiveMapFilter('months')">+ Months</button>
+                            </div>
+                            <div id="mapMonthFilterStatusSummary" role="status"></div>
+                            <button type="button" id="mapFilterClear" onclick="clearAllMapFilters(); setMapFilterPanel(false, true)">Clear all filters</button>
+                        </section>
                         <div id="buildingMap" title="Right-click the map to add a pin at that location" style="width: 100%; height: 100%; min-height: 400px;"></div>
                         <div id="mapFutureYearBanner" role="status">
                             <span data-map-future-year-text></span>
@@ -19663,8 +19670,36 @@
             }
         }
         
+        function closeMapLookup(restoreFocus = true) {
+            const active = document.querySelector('#mapSearchRow .map-lookup-toggle[aria-expanded="true"]');
+            if (!active) return;
+            active.setAttribute('aria-expanded', 'false');
+            document.getElementById(active.getAttribute('aria-controls')).closest('.map-lookup-field').hidden = true;
+            if (restoreFocus) active.focus({ preventScroll: true });
+        }
+
+        function toggleMapLookup(button) {
+            setMapFilterPanel(false);
+            const wasOpen = button.getAttribute('aria-expanded') === 'true';
+            closeMapLookup(false);
+            if (wasOpen) return;
+            button.setAttribute('aria-expanded', 'true');
+            const input = document.getElementById(button.getAttribute('aria-controls'));
+            input.closest('.map-lookup-field').hidden = false;
+            input.focus({ preventScroll: true });
+        }
+
+        document.getElementById('mapSearchRow').addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || !event.target.closest('.map-lookup-field, .map-lookup-toggle')) return;
+            if (!event.currentTarget.querySelector('.map-lookup-toggle[aria-expanded="true"]')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeMapLookup();
+        });
+
         async function addAdditionalLocation() {
             const input = document.getElementById('additionalLocationInput');
+            if (input.disabled) return;
             const searchTerm = input.value.trim();
             
             if (!searchTerm) {
@@ -19752,7 +19787,10 @@
                 input.value = originalValue; // Restore original value
             } finally {
                 input.disabled = false;
-                input.focus();
+                if (!input.closest('.map-lookup-field').hidden) {
+                    if (locationAdded) closeMapLookup();
+                    else input.focus();
+                }
             }
         }
 
@@ -20949,10 +20987,6 @@
             return building.incomplete || 0;
         }
 
-        function getActiveFilterDeviceLabel(activeLabels) {
-            return 'device still needing completion';
-        }
-
         function toggleMonthFilter(month) {
             if (activeMonthFilters.has(month)) {
                 activeMonthFilters.delete(month);
@@ -21025,6 +21059,8 @@
                         <button value="apply">Apply</button>
                     </div>
                 </form>`;
+            const existing = months ? activeMonthFilters.size > 0 : getSelectedMapViewFilter() !== 'all';
+            dialog.querySelector('[value="remove"]').hidden = !existing;
             const choices = dialog.querySelector('.map-filter-choices');
             if (months) {
                 for (const month of ALL_MONTHS) {
@@ -21076,131 +21112,93 @@
             return row;
         }
 
+        function setMapFilterPanel(open, restoreFocus = false) {
+            const panel = document.getElementById('mapMonthFilterStatus');
+            const toggle = document.getElementById('mapFilterToggle');
+            if (!panel || !toggle) return;
+            if (open) closeMapLookup(false);
+            panel.hidden = !open;
+            toggle.setAttribute('aria-expanded', String(open));
+            if (open) {
+                updateMonthFilterStatus();
+                panel.querySelector('.map-filter-close').focus({ preventScroll: true });
+            } else if (restoreFocus) {
+                toggle.focus({ preventScroll: true });
+            }
+        }
+
+        document.addEventListener('pointerdown', event => {
+            const panel = document.getElementById('mapMonthFilterStatus');
+            if (!panel || panel.hidden || event.target.closest('#mapFilterToggle, #mapMonthFilterStatus, .map-filter-editor')) return;
+            setMapFilterPanel(false);
+        }, true);
+
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || document.querySelector('.map-filter-editor[open]')) return;
+            const panel = document.getElementById('mapMonthFilterStatus');
+            if (!panel || panel.hidden) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setMapFilterPanel(false, true);
+        }, true);
+
+        let mapFilterCountFrame = 0;
+        function scheduleMapFilterResultCount() {
+            if (mapFilterCountFrame || document.getElementById('mapMonthFilterStatus').hidden) return;
+            mapFilterCountFrame = requestAnimationFrame(() => {
+                mapFilterCountFrame = 0;
+                updateMapFilterResultCount();
+            });
+        }
+
+        function updateMapFilterResultCount() {
+            const panel = document.getElementById('mapMonthFilterStatus');
+            if (!panel || panel.hidden) return;
+            const entries = collectVisibleMapMarkerEntries();
+            const noun = entries.some(entry => entry.kind === 'additional') ? 'location' : 'building';
+            const summary = document.getElementById('mapMonthFilterStatusSummary');
+            summary.textContent = `${entries.length} ${noun}${entries.length === 1 ? '' : 's'} displayed`;
+            if (activeMonthFilters.size) {
+                const labels = getMapMonthLabels();
+                const remaining = mapBuildingsData.reduce((total, building, index) => {
+                    if (!building || !activeMonthFilters.has(labels[building.bin]) || !buildingMap?.hasLayer(mapMarkers[index])) return total;
+                    return total + getFilterDeviceCountForBuilding(building, labels[building.bin]);
+                }, 0);
+                summary.title = `${remaining} device${remaining === 1 ? '' : 's'} still needing completion in month-labeled buildings`;
+            } else {
+                summary.removeAttribute('title');
+            }
+        }
+
         function updateMonthFilterStatus() {
-            const statusEl = document.getElementById('mapMonthFilterStatus');
-            const detailsEl = document.getElementById('mapMonthFilterStatusDetails');
-            const summaryEl = document.getElementById('mapMonthFilterStatusSummary');
-            if (!statusEl || !detailsEl) return;
+            const toggle = document.getElementById('mapFilterToggle');
+            if (!toggle) return;
+            const view = getSelectedMapViewFilter();
+            const hasView = !!view && view !== 'all';
+            const hasMonths = activeMonthFilters.size > 0;
+            const filters = [];
+            if (hasView) filters.push([getMapViewFilterLabel(view), 'Edit', () => editActiveMapFilter('view')]);
+            if (hasMonths) filters.push([[...activeMonthFilters].join(', '), 'Edit', () => editActiveMapFilter('months')]);
+            if (isHideMonthLabeledActive()) filters.push(['Month-labeled buildings hidden', 'Show', toggleHideMonthLabeled]);
+            if (isHideCompletedActive()) filters.push(['Completed hidden', 'Show', toggleHideCompleted]);
+            if (isHideInProcessActive()) filters.push(['In process hidden', 'Show', toggleHideInProcess]);
+            if (isHideHoldActive()) filters.push(['On hold hidden', 'Show', toggleHideHold]);
 
-            const hideMonthLabeled = isHideMonthLabeledActive();
-            const hideCompleted = isHideCompletedActive();
-            const hideInProcess = isHideInProcessActive();
-            const hideHold = isHideHoldActive();
-            const mapViewFilter = getSelectedMapViewFilter();
-            const hasMapViewFilter = !!(mapViewFilter && mapViewFilter !== 'all');
-            if (activeMonthFilters.size === 0 && !hideMonthLabeled && !hideCompleted && !hideInProcess && !hideHold && !hasMapViewFilter) {
-                statusEl.style.display = 'none';
-                statusEl.open = false;
-                detailsEl.textContent = '';
-                if (summaryEl) summaryEl.textContent = '';
-                return;
-            }
+            const count = filters.length;
+            const label = count ? `${count} active filter${count === 1 ? '' : 's'}` : 'Map filters';
+            toggle.title = [label, ...filters.map(filter => filter[0])].join('\n');
+            toggle.setAttribute('aria-label', label);
+            document.getElementById('mapFilterCount').textContent = count ? String(count) : '';
+            if (document.getElementById('mapMonthFilterStatus').hidden) return;
 
-            const labels = getMapMonthLabels();
-            const favorites = getMapFavorites();
-            const binGroups = (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) || {};
-            const activeMonths = [...activeMonthFilters];
-            const visibleFilterBuildings = (mapBuildingsData || []).filter(b => !isBuildingHiddenByMapSettings(b));
-            const matches = visibleFilterBuildings.filter(b => activeMonthFilters.has(labels[b.bin]));
-            const favoritedCount = visibleFilterBuildings.filter(b => favorites[b.bin] && !activeMonthFilters.has(labels[b.bin])).length;
-            const filterDevices = matches.reduce((sum, b) => sum + getFilterDeviceCountForBuilding(b, labels[b.bin]), 0);
-            const notices = [];
-            const compactParts = [];
-            const countStateInCurrentView = state => Object.keys(state || {}).filter(bin => !binGroups || Object.keys(binGroups).length === 0 || binGroups[bin]).length;
-
-            if (hasMapViewFilter) {
-                const viewForFilter = {
-                    lastBulkSearchResults: window.lastBulkSearchResults || { binGroups: {} },
-                    favorites: getMapFavorites(),
-                    hidden: getMapHidden(),
-                    completed: getMapCompleted(),
-                    inProcess: getMapInProcess(),
-                    hold: getMapHold(),
-                    testDates: getMapTestDates(),
-                    deadlines: getMapDeadlines(),
-                    notes: getMapNotes(),
-                    addressCodes: getMapAddressCodes(),
-                    monthLabels: labels,
-                    additionalLocations: getAdditionalLocations()
-                };
-                const bins = getMapViewFilterBins(viewForFilter, mapViewFilter) || new Set();
-                let scopedMapViewCount = (mapBuildingsData || []).filter(building => {
-                    if (!building) return false;
-                    const matchesFilter = mapViewFilter === 'hide-scheduled'
-                        ? mapViewPassesHideScheduledCompletedFilter(viewForFilter, building.bin, building)
-                        : bins.has(String(building.bin));
-                    return matchesFilter && mapViewMatchesMonthScope(building, labels, mapViewFilter);
-                }).length;
-                if (isMapScheduleFilter(mapViewFilter)) {
-                    const counted = new Set((mapBuildingsData || []).filter(Boolean).map(building => String(building.bin)));
-                    (viewForFilter.additionalLocations || []).forEach(location => {
-                        if (!additionalLocationMatchesSchedule(location, mapViewFilter, bins, labels)
-                            || shouldHideCompletedAdditionalLocation(location)) return;
-                        const key = getAdditionalLocationCompletionKey(location);
-                        if (!counted.has(key)) scopedMapViewCount++;
-                        counted.add(key);
-                    });
-                }
-                if (mapViewFilter === 'no-address-code') {
-                    (getAdditionalLocations() || []).forEach(location => {
-                        if (shouldHideCompletedAdditionalLocation(location)) return;
-                        const key = getAdditionalLocationCompletionKey(location);
-                        if (key && isMapBinStoreKey(key) && (mapBuildingsData || []).some(building => building && String(building.bin) === key)) return;
-                        if (!key || bins.has(String(key))) scopedMapViewCount++;
-                    });
-                }
-                const mapViewLabel = getMapViewFilterDisplayLabel(mapViewFilter);
-                const countNoun = mapViewFilter === 'no-address-code'
-                    ? (scopedMapViewCount === 1 ? 'address' : 'addresses')
-                    : (scopedMapViewCount === 1 ? 'building' : 'buildings');
-                notices.push(activeMapFilterRow(`Map view filter active: ${mapViewLabel} — showing ${scopedMapViewCount} ${countNoun}`, 'Edit', () => editActiveMapFilter('view')));
-                compactParts.push(`${scopedMapViewCount} ${countNoun} — ${mapViewLabel}`);
-            }
-
-            if (activeMonthFilters.size > 0) {
-                const monthText = activeMonths.join(', ');
-                const buildingText = `${matches.length} building${matches.length !== 1 ? 's' : ''}`;
-                const deviceLabel = getActiveFilterDeviceLabel(activeMonths);
-                const deviceText = `${filterDevices} ${deviceLabel}${filterDevices !== 1 ? 's' : ''}`;
-                const favoriteText = favoritedCount > 0 ? `, plus ${favoritedCount} favorite${favoritedCount !== 1 ? 's' : ''}` : '';
-                notices.push(activeMapFilterRow(`Month filter active: ${monthText} — showing ${buildingText} / ${deviceText}${favoriteText}`, 'Edit', () => editActiveMapFilter('months')));
-                if (!hasMapViewFilter) {
-                    if (matches.length === 0 && favoritedCount === 0) {
-                        compactParts.push(`No buildings labeled: ${monthText}`);
-                    } else {
-                        const favSuffix = favoritedCount > 0 ? ` + ${favoritedCount} ⭐` : '';
-                        compactParts.push(`${buildingText} · ${deviceText} — ${monthText}${favSuffix}`);
-                    }
-                }
-            }
-
-            if (hideMonthLabeled) {
-                const labeledCount = (mapBuildingsData || []).filter(b => labels[b.bin]).length;
-                const visibleUnlabeledCount = Math.max((mapBuildingsData || []).length - labeledCount, 0);
-                notices.push(activeMapFilterRow(`Special view active: hiding ${labeledCount} month-labeled building${labeledCount !== 1 ? 's' : ''} — showing ${visibleUnlabeledCount} unlabeled building${visibleUnlabeledCount !== 1 ? 's' : ''}`, 'Show', toggleHideMonthLabeled));
-            }
-
-            if (hideCompleted) {
-                const count = countStateInCurrentView(getMapCompleted());
-                notices.push(activeMapFilterRow(`Filter active: completed hidden (${count})`, 'Show', toggleHideCompleted));
-            }
-
-            if (hideInProcess) {
-                const count = countStateInCurrentView(getMapInProcess());
-                notices.push(activeMapFilterRow(`Filter active: in-process hidden (${count})`, 'Show', toggleHideInProcess));
-            }
-
-            if (hideHold) {
-                const count = countStateInCurrentView(getMapHold());
-                notices.push(activeMapFilterRow(`Filter active: hold hidden (${count})`, 'Show', toggleHideHold));
-            }
-
-            detailsEl.replaceChildren(...notices);
-            if (summaryEl) {
-                summaryEl.textContent = compactParts.length ? ` — ${compactParts.join(' · ')}` : '';
-                summaryEl.title = compactParts.join(' · ');
-            }
-            statusEl.style.display = 'block';
+            document.getElementById('mapFilterTitle').textContent = count ? 'Active filters' : 'Map filters';
+            document.getElementById('mapMonthFilterStatusDetails').replaceChildren(
+                ...filters.map(filter => activeMapFilterRow(...filter))
+            );
+            document.getElementById('mapFilterAddView').hidden = hasView;
+            document.getElementById('mapFilterAddMonths').hidden = hasMonths;
+            document.getElementById('mapFilterClear').hidden = !count;
+            updateMapFilterResultCount();
         }
 
         function mapBuildingHasCat5DueForYear(bin, year) {
@@ -35599,6 +35597,10 @@
             if (searchInput) searchInput.value = '';
             if (resultCount) resultCount.style.display = 'none';
             
+            setMapFilterPanel(false);
+            closeMapLookup(false);
+            clearMapSearchSuggestions();
+            clearAdditionalLocationSuggestions();
             // Clear additional location input
             const additionalInput = document.getElementById('additionalLocationInput');
             if (additionalInput) additionalInput.value = '';
@@ -35798,6 +35800,7 @@
         let _mapFocusModeHadControls = false;
 
         function toggleMapFocusMode() {
+            setMapFilterPanel(false);
             _mapFocusMode = !_mapFocusMode;
             const searchRow = document.getElementById('mapSearchRow');
             const controlsPanel = document.getElementById('mapControlsPanel');
@@ -36223,6 +36226,7 @@
         ];
 
         function toggleMapDashboard(forceState) {
+            setMapFilterPanel(false);
             const nextState = typeof forceState === 'boolean' ? forceState : !mapDashboardActive;
             if (nextState === mapDashboardActive) return;
             if (nextState) enterMapDashboard();
@@ -37434,6 +37438,7 @@
             buildingMap = L.map(mapContainer).setView([40.7128, -74.0060], 11);
             // Outside the moving map pane so details stay fixed during pan and zoom.
             buildingMap.createPane('locationDetailsPane', mapContainer).classList.add('map-location-details');
+            buildingMap.on('layeradd layerremove', scheduleMapFilterResultCount);
             buildingMap.on('layeradd', scheduleMapLiveTableRefresh);
             buildingMap.on('layerremove', scheduleMapLiveTableRefresh);
             
