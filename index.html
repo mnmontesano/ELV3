@@ -15,7 +15,7 @@
     </script>
     <title>Vertical Terminal</title>
     <link rel="icon" type="image/png" href="logo.png">
-    <link rel="stylesheet" href="styles.css?v=20261101-popup-scroll">
+    <link rel="stylesheet" href="styles.css?v=20261216-map-file">
     <!-- Pinned, locally hosted libraries for user-supplied document parsing. -->
     <script src="vendor/pdf-lib/pdf-lib.min.js?v=1.17.1"></script>
     
@@ -1081,15 +1081,25 @@
                             <span id="mapActiveFileName" style="display: none; color: #b8b8b8; font-size: 0.72em; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title=""></span>
                         </div>
                         <div class="map-modal-file-actions">
-                            <button id="mapSaveButton" onclick="downloadMapViewFile()" title="Save map view to file" style="background: #6f42c1; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: flex; align-items: center; gap: 3px; white-space: nowrap;">
-                                <span>💾</span> <span id="mapSaveButtonLabel">Save</span>
-                            </button>
-                            <button id="mapSaveAsButton" onclick="saveMapViewAs()" title="Save map view as a new file" style="background: #5a32a3; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: none; align-items: center; gap: 3px; white-space: nowrap;">
-                                <span>📄</span> <span>Save As</span>
-                            </button>
                             <div class="map-modal-dob-group" style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                <div id="mapFileMenu" class="map-dob-menu">
+                                    <button type="button" id="mapFileMenuButton" onclick="toggleMapHeaderMenu(event, 'mapFileMenuButton', 'mapFileMenuPanel')" aria-expanded="false" aria-controls="mapFileMenuPanel" title="Save or load a map file">
+                                        <span>File</span> <span aria-hidden="true">▾</span>
+                                    </button>
+                                    <div id="mapFileMenuPanel" class="map-dob-menu-panel" hidden>
+                                        <button type="button" id="mapSaveButton" onclick="closeMapHeaderMenus(); downloadMapViewFile()" title="Save map view to file">
+                                            <span aria-hidden="true">💾</span> <span id="mapSaveButtonLabel">Save</span>
+                                        </button>
+                                        <button type="button" id="mapSaveAsButton" onclick="closeMapHeaderMenus(); saveMapViewAs()" title="Save map view as a new file">
+                                            <span aria-hidden="true">📄</span> <span>Save As</span>
+                                        </button>
+                                        <button type="button" id="mapLoadButton" onclick="closeMapHeaderMenus(); triggerMapViewLoad()" title="Load map view from file">
+                                            <span aria-hidden="true">📂</span> <span>Load</span>
+                                        </button>
+                                    </div>
+                                </div>
                                 <div id="mapViewMenu" class="map-dob-menu">
-                                    <button type="button" id="mapViewMenuButton" onclick="toggleMapViewMenu(event)" aria-expanded="false" aria-pressed="false" aria-controls="mapViewMenuPanel" title="Dashboard, Table View, and Text View" style="background: #b8860b; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                                    <button type="button" id="mapViewMenuButton" onclick="toggleMapViewMenu(event)" aria-expanded="false" aria-pressed="false" aria-controls="mapViewMenuPanel" title="Dashboard, Table View, Text View, and building details" style="background: #b8860b; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: flex; align-items: center; gap: 4px; white-space: nowrap;">
                                         <span>View</span>
                                         <span aria-hidden="true">▾</span>
                                     </button>
@@ -1102,6 +1112,9 @@
                                         </button>
                                         <button type="button" id="mapTextViewButton" onclick="closeMapViewMenu(); openMapTextView()" title="Read the locations currently shown on the map as text">
                                             <span>☰</span> <span>Text View</span>
+                                        </button>
+                                        <button type="button" id="mapLeftDetailsButton" onclick="toggleMapLeftDetails()" aria-pressed="false" title="Switch building details between a popup and the left panel">
+                                            <span aria-hidden="true">◧</span> Building details on left <span id="mapLeftDetailsState">Off</span>
                                         </button>
                                     </div>
                                 </div>
@@ -1129,9 +1142,6 @@
                                     </div>
                                 </div>
                             </div>
-                            <button onclick="triggerMapViewLoad()" title="Load map view from file" style="background: #17a2b8; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: flex; align-items: center; gap: 3px; white-space: nowrap;">
-                                <span>📂</span> <span>Load</span>
-                            </button>
                         </div>
                     </div>
                     <!-- Row 2: Search fields -->
@@ -1879,7 +1889,7 @@
                         <!-- Custom Labels -->
                         <div class="mcp-section">
                             <div class="mcp-header" onclick="toggleMcpSection('mcpCustomNames')">
-                                <span class="mcp-title"><span style="color:#e64a19;">🏷️</span> Custom - <span id="customNamesCount">0</span></span>
+                                <span class="mcp-title"><span style="color:#e64a19;">🏷️</span> Custom Address - <span id="customNamesCount">0</span></span>
                                 <span class="mcp-arrow" id="mcpCustomNamesArrow">›</span>
                             </div>
                             <div class="mcp-body" id="mcpCustomNames">
@@ -11783,14 +11793,12 @@
         function updateSaveButtonLabel() {
             const label = document.getElementById('mapSaveButtonLabel');
             const saveBtn = document.getElementById('mapSaveButton');
-            const saveAsBtn = document.getElementById('mapSaveAsButton');
             const fileNameSpan = document.getElementById('mapActiveFileName');
 
             if (currentMapViewFileHandle || currentMapViewFileName) {
                 if (saveBtn) saveBtn.title = currentMapViewFileHandle
                     ? `Overwrite "${currentMapViewFileName}"`
                     : `Save map view to file`;
-                if (saveAsBtn) saveAsBtn.style.display = 'flex';
                 if (fileNameSpan && currentMapViewFileName) {
                     fileNameSpan.textContent = `📎 ${currentMapViewFileName}`;
                     fileNameSpan.title = currentMapViewFileHandle
@@ -11801,7 +11809,6 @@
             } else {
                 if (label) label.textContent = 'Save';
                 if (saveBtn) saveBtn.title = 'Save map view to file';
-                if (saveAsBtn) saveAsBtn.style.display = 'none';
                 if (fileNameSpan) fileNameSpan.style.display = 'none';
             }
         }
@@ -11867,6 +11874,7 @@
         }
 
         function closeMapHeaderMenus() {
+            closeMapHeaderMenu('mapFileMenuButton', 'mapFileMenuPanel');
             closeMapDobMenu();
             closeMapViewMenu();
         }
@@ -11910,7 +11918,74 @@
             toggleMapHeaderMenu(event, 'mapDobMenuButton', 'mapDobMenuPanel');
         }
 
+        let mapLeftDetails = false;
+        try { mapLeftDetails = localStorage.getItem('mapLeftDetails') === 'true'; } catch {}
+
+        function syncMapLeftDetailsButton() {
+            document.getElementById('mapLeftDetailsButton').setAttribute('aria-pressed', String(mapLeftDetails));
+            document.getElementById('mapLeftDetailsState').textContent = mapLeftDetails ? 'On' : 'Off';
+        }
+
+        function mapLocationPopupOptions() {
+            return {
+                maxWidth: 480, minWidth: 380,
+                pane: mapLeftDetails ? 'locationDetailsPane' : 'popupPane',
+                autoPan: !mapLeftDetails
+            };
+        }
+
+        function highlightMapDetailsMarker(marker, active) {
+            const icon = marker.getElement();
+            // Leaflet rewrites the div's classes when a status or note changes its icon.
+            if (icon) icon.toggleAttribute('data-map-details-active', active);
+        }
+
+        function trackMapDetailsMarker(marker) {
+            marker.on('popupopen', () => highlightMapDetailsMarker(marker, mapLeftDetails));
+            marker.on('popupclose', () => highlightMapDetailsMarker(marker, false));
+        }
+
+        function revealMapLocationBesidePanel(popup) {
+            if (!mapLeftDetails || !buildingMap) return;
+            const width = buildingMap.getPane('locationDetailsPane').offsetWidth;
+            if (buildingMap.getSize().x >= width + 64) {
+                // Cancel any remaining auto-pan from the previous floating popup.
+                buildingMap.stop();
+                buildingMap.panInside(popup.getLatLng(), {
+                    paddingTopLeft: [width + 32, 48], paddingBottomRight: [32, 32], animate: false
+                });
+            }
+        }
+
+        function toggleMapLeftDetails() {
+            closeMapViewMenu();
+            mapLeftDetails = !mapLeftDetails;
+            try { localStorage.setItem('mapLeftDetails', String(mapLeftDetails)); } catch {}
+            syncMapLeftDetailsButton();
+            if (!buildingMap) return;
+            const options = mapLocationPopupOptions();
+            for (const marker of [...mapMarkers, ...additionalLocationMarkers]) {
+                const popup = marker.getPopup();
+                if (!popup) continue;
+                Object.assign(popup.options, options);
+                if (!popup.isOpen()) continue;
+                highlightMapDetailsMarker(marker, mapLeftDetails);
+                // Move the existing editor intact. Reopening would rebuild it from the marker HTML.
+                const root = popup.getElement();
+                buildingMap.getPane(options.pane).appendChild(root);
+                if (mapLeftDetails) {
+                    revealMapLocationBesidePanel(popup);
+                } else {
+                    root.querySelector('.leaflet-popup-content').style.width = options.maxWidth + 'px';
+                    fitMapPopupToVisibleMap(popup);
+                    popup.setLatLng(popup.getLatLng());
+                    keepMapPopupInViewOnPhone(popup);
+                }
+            }
+        }
+
         function toggleMapViewMenu(event) {
+            syncMapLeftDetailsButton();
             toggleMapHeaderMenu(event, 'mapViewMenuButton', 'mapViewMenuPanel');
         }
 
@@ -11919,6 +11994,8 @@
             window._mapDobMenuDismissBound = true;
             document.addEventListener('click', function(event) {
                 const menus = [
+                    document.getElementById('mapFileMenu'),
+                    document.getElementById('mapFileMenuPanel'),
                     document.getElementById('mapDobMenu'),
                     document.getElementById('mapViewMenu'),
                     document.getElementById('mapDobMenuPanel'),
@@ -20927,6 +21004,72 @@
             updateMonthFilterStatus();
         }
 
+        function editActiveMapFilter(kind) {
+            const months = kind === 'months';
+            const dialog = document.createElement('dialog');
+            dialog.className = 'map-filter-editor';
+            dialog.setAttribute('aria-labelledby', 'activeMapFilterTitle');
+            dialog.innerHTML = `
+                <form method="dialog">
+                    <h3 id="activeMapFilterTitle">${months ? 'Filter by month' : 'Map view filter'}</h3>
+                    <div class="map-filter-choices"></div>
+                    <div class="map-filter-actions">
+                        <button value="remove">Remove filter</button>
+                        <button value="cancel">Cancel</button>
+                        <button value="apply">Apply</button>
+                    </div>
+                </form>`;
+            const choices = dialog.querySelector('.map-filter-choices');
+            if (months) {
+                for (const month of ALL_MONTHS) {
+                    const label = document.createElement('label');
+                    const box = document.createElement('input');
+                    box.type = 'checkbox';
+                    box.value = month;
+                    box.checked = activeMonthFilters.has(month);
+                    label.append(box, month);
+                    choices.appendChild(label);
+                }
+            } else {
+                const source = document.getElementById('mapViewFilterSelect');
+                const select = document.createElement('select');
+                select.setAttribute('aria-labelledby', 'activeMapFilterTitle');
+                for (const option of source.options) select.appendChild(option.cloneNode(true));
+                select.value = source.value;
+                choices.appendChild(select);
+            }
+            dialog.addEventListener('close', () => {
+                dialog.remove();
+                const remove = dialog.returnValue === 'remove';
+                if (!remove && dialog.returnValue !== 'apply') return;
+                if (months) {
+                    activeMonthFilters.clear();
+                    if (!remove) {
+                        choices.querySelectorAll('input:checked').forEach(box => activeMonthFilters.add(box.value));
+                    }
+                    updateMonthFilterButtons();
+                    applyMonthFilters();
+                } else {
+                    setSelectedMapViewFilter(remove ? 'all' : choices.querySelector('select').value);
+                }
+            });
+            document.body.appendChild(dialog);
+            dialog.showModal();
+        }
+
+        function activeMapFilterRow(text, action, handler) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'map-active-filter';
+            const label = document.createElement('span');
+            label.textContent = text;
+            const command = document.createElement('strong');
+            command.textContent = action;
+            row.append(label, command);
+            row.addEventListener('click', handler);
+            return row;
+        }
+
         function updateMonthFilterStatus() {
             const statusEl = document.getElementById('mapMonthFilterStatus');
             const detailsEl = document.getElementById('mapMonthFilterStatusDetails');
@@ -21004,7 +21147,7 @@
                 const countNoun = mapViewFilter === 'no-address-code'
                     ? (scopedMapViewCount === 1 ? 'address' : 'addresses')
                     : (scopedMapViewCount === 1 ? 'building' : 'buildings');
-                notices.push(`Map view filter active: ${mapViewLabel} — showing ${scopedMapViewCount} ${countNoun}`);
+                notices.push(activeMapFilterRow(`Map view filter active: ${mapViewLabel} — showing ${scopedMapViewCount} ${countNoun}`, 'Edit', () => editActiveMapFilter('view')));
                 compactParts.push(`${scopedMapViewCount} ${countNoun} — ${mapViewLabel}`);
             }
 
@@ -21014,7 +21157,7 @@
                 const deviceLabel = getActiveFilterDeviceLabel(activeMonths);
                 const deviceText = `${filterDevices} ${deviceLabel}${filterDevices !== 1 ? 's' : ''}`;
                 const favoriteText = favoritedCount > 0 ? `, plus ${favoritedCount} favorite${favoritedCount !== 1 ? 's' : ''}` : '';
-                notices.push(`Month filter active: ${monthText} — showing ${buildingText} / ${deviceText}${favoriteText}`);
+                notices.push(activeMapFilterRow(`Month filter active: ${monthText} — showing ${buildingText} / ${deviceText}${favoriteText}`, 'Edit', () => editActiveMapFilter('months')));
                 if (!hasMapViewFilter) {
                     if (matches.length === 0 && favoritedCount === 0) {
                         compactParts.push(`No buildings labeled: ${monthText}`);
@@ -21028,30 +21171,25 @@
             if (hideMonthLabeled) {
                 const labeledCount = (mapBuildingsData || []).filter(b => labels[b.bin]).length;
                 const visibleUnlabeledCount = Math.max((mapBuildingsData || []).length - labeledCount, 0);
-                notices.push(`Special view active: hiding ${labeledCount} month-labeled building${labeledCount !== 1 ? 's' : ''} — showing ${visibleUnlabeledCount} unlabeled building${visibleUnlabeledCount !== 1 ? 's' : ''}`);
+                notices.push(activeMapFilterRow(`Special view active: hiding ${labeledCount} month-labeled building${labeledCount !== 1 ? 's' : ''} — showing ${visibleUnlabeledCount} unlabeled building${visibleUnlabeledCount !== 1 ? 's' : ''}`, 'Show', toggleHideMonthLabeled));
             }
 
             if (hideCompleted) {
                 const count = countStateInCurrentView(getMapCompleted());
-                notices.push(`Filter active: completed hidden (${count})`);
+                notices.push(activeMapFilterRow(`Filter active: completed hidden (${count})`, 'Show', toggleHideCompleted));
             }
 
             if (hideInProcess) {
                 const count = countStateInCurrentView(getMapInProcess());
-                notices.push(`Filter active: in-process hidden (${count})`);
+                notices.push(activeMapFilterRow(`Filter active: in-process hidden (${count})`, 'Show', toggleHideInProcess));
             }
 
             if (hideHold) {
                 const count = countStateInCurrentView(getMapHold());
-                notices.push(`Filter active: hold hidden (${count})`);
+                notices.push(activeMapFilterRow(`Filter active: hold hidden (${count})`, 'Show', toggleHideHold));
             }
 
-            detailsEl.replaceChildren(...notices.map(notice => {
-                const row = document.createElement('div');
-                row.style.cssText = 'padding: 2px 0; border-top: 1px solid rgba(255,255,255,0.18); font-weight: 600;';
-                row.textContent = notice;
-                return row;
-            }));
+            detailsEl.replaceChildren(...notices);
             if (summaryEl) {
                 summaryEl.textContent = compactParts.length ? ` — ${compactParts.join(' · ')}` : '';
             }
@@ -25252,7 +25390,7 @@
         function keepMapPopupInViewOnPhone(popup) {
             if (!buildingMap || !popup || !isMapCompactPopupLayout()) return;
             setTimeout(() => {
-                if (!buildingMap || typeof popup.isOpen !== 'function' || !popup.isOpen()) return;
+                if (mapLeftDetails || !buildingMap || typeof popup.isOpen !== 'function' || !popup.isOpen()) return;
                 fitMapPopupToVisibleMap(popup);
                 const popupEl = popup.getElement();
                 const mapEl = buildingMap.getContainer();
@@ -25679,6 +25817,7 @@
         function attachMapMarkerPopupClickHandler(marker) {
             if (!marker || marker._mapOverlapHandlerAttached) return;
             marker._mapOverlapHandlerAttached = true;
+            trackMapDetailsMarker(marker);
             if (typeof marker._openPopup === 'function') {
                 marker.off('click', marker._openPopup);
             }
@@ -35068,6 +35207,13 @@
             // Add event listener to close modal on ESC key
             const handleEscKey = (e) => {
                 if (e.key !== 'Escape' || modal.style.display !== 'flex') return;
+                if (document.querySelector('.map-filter-editor[open]')) return;
+                const openMenu = document.querySelector('.map-dob-menu > button[aria-expanded="true"]');
+                if (openMenu) {
+                    closeMapHeaderMenus();
+                    openMenu.focus();
+                    return;
+                }
                 if (document.getElementById('mapTextViewModal')) {
                     closeMapTextView();
                     return;
@@ -35101,12 +35247,6 @@
                 }
                 if (mapSelectMode) {
                     toggleMapSelectMode(false);
-                    return;
-                }
-                const dobMenuPanel = document.getElementById('mapDobMenuPanel');
-                const viewMenuPanel = document.getElementById('mapViewMenuPanel');
-                if ((dobMenuPanel && !dobMenuPanel.hidden) || (viewMenuPanel && !viewMenuPanel.hidden)) {
-                    closeMapHeaderMenus();
                     return;
                 }
                 if (mapDashboardActive) {
@@ -37007,6 +37147,8 @@
 
             // Initialize the map centered on NYC
             buildingMap = L.map(mapContainer).setView([40.7128, -74.0060], 11);
+            // Outside the moving map pane so details stay fixed during pan and zoom.
+            buildingMap.createPane('locationDetailsPane', mapContainer).classList.add('map-location-details');
             buildingMap.on('layeradd', scheduleMapLiveTableRefresh);
             buildingMap.on('layerremove', scheduleMapLiveTableRefresh);
             
@@ -37050,6 +37192,7 @@
                 enableMapPopupTouchScroll(e.popup);
                 fitMapPopupToVisibleMap(e.popup);
                 keepMapPopupInViewOnPhone(e.popup);
+                revealMapLocationBesidePanel(e.popup);
             });
 
             // Safari can calculate hidden/flex modal dimensions late; reflow map sizing safely.
@@ -37467,7 +37610,7 @@
                     </div>
                 `;
 
-                marker.bindPopup(popupContent, { maxWidth: 480, minWidth: 380 });
+                marker.bindPopup(popupContent, mapLocationPopupOptions());
                 attachMapTestingAvailabilityTooltip(marker, building.address || ('BIN ' + building.bin), building, new Date().getFullYear(), building.bin);
                 attachMapMarkerPopupClickHandler(marker);
                 attachMapMarkerSelectHandler(marker, building.bin);
@@ -38027,7 +38170,7 @@
                     </div>
                 `;
 
-                additionalMarker.bindPopup(additionalPopupContent, { maxWidth: 480, minWidth: 380 });
+                additionalMarker.bindPopup(additionalPopupContent, mapLocationPopupOptions());
                 attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, new Date().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location));
                 attachMapMarkerPopupClickHandler(additionalMarker);
                 additionalLocationMarkers.push(additionalMarker);
