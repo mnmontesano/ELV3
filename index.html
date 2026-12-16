@@ -15472,6 +15472,96 @@
             ];
         }
 
+        // Keep the editable view's defaults separate from Live Table and exports.
+        function buildEditableMapTableSheets() {
+            const sheets = buildMapTableSheets();
+            const byId = Object.fromEntries(sheets.map(sheet => [sheet.id, sheet]));
+            const year = getMapDisplayedCalendarYear();
+            const context = (id, label, get) => ({ id: 'summary:' + id, label, get, readOnly: true });
+            const arrange = (sheet, defaults) => {
+                const available = new Map(sheet.columns.map(column => [column.id, column]));
+                const visible = [];
+                for (const item of defaults) {
+                    const column = typeof item === 'string' ? available.get(item) : item;
+                    if (!column) continue;
+                    visible.push({ ...column, defaultHidden: false });
+                    available.delete(column.id);
+                }
+                sheet.columns = visible.concat(Array.from(available.values(), column => ({ ...column, defaultHidden: true })));
+            };
+
+            // Resolve AKAs once per building, including aliases linked through a sibling device.
+            const aliases = new Map(byId.buildings.rows.map(({ group, bin }) => [
+                group, getMapAddressAliasNamesForBin(bin, getMapAliasGroupDeviceNumbers(group))
+            ]));
+            for (const sheet of sheets) {
+                const address = sheet.columns.find(column => column.id === 'context:address');
+                if (!address) continue;
+                const primary = address.get;
+                address.get = row => {
+                    const names = aliases.get(row.group);
+                    const value = primary(row);
+                    return names?.length ? [value, ...names.map(name => 'AKA ' + name)].filter(Boolean).join('\n') : value;
+                };
+                address.sortValue = (_, row) => primary(row);
+            }
+
+            const plans = new Map(byId.planning.rows.map(row => [row.group, row.values]));
+            const totals = new Map(byId.buildings.rows.map(row => [row.group, { pending: 0, open: 0 }]));
+            const numbers = new Set();
+            const bins = new Set(byId.buildings.rows.map(row => row.bin).filter(Boolean));
+            for (const row of byId.devices.rows) {
+                const info = getMapDeviceReportTestInfo(row.device, year, row.bin);
+                const tests = getMapDeviceReportPendingTests(info);
+                row.pendingTests = info.isNotApplicable ? 'N/A' : info.isRemoved ? 'Removed' : tests.join(', ') || 'None';
+                const violations = row.device.violations;
+                row.openCount = Array.isArray(violations) ? violations.filter(v => v && /^(ACTIVE|OPEN)$/i.test(String(v.violation_status).trim())).length : 0;
+                const total = totals.get(row.group);
+                if (tests.length) total.pending++;
+                total.open += row.openCount;
+                if (row.device.device_number) numbers.add(String(row.device.device_number).trim().toUpperCase());
+            }
+            const pending = context('pending', 'Devices pending', row => totals.get(row.group)?.pending ?? '');
+            const month = context('month', 'Test month', row => plans.get(row.group)?.scheduledMonth || '');
+            arrange(byId.devices, [
+                'context:address', 'device:device_number', context('tests', 'Pending ' + year, row => row.pendingTests),
+                'device:device_status', context('open', 'Open violations', row => row.openCount), month,
+                'device:periodic_latest_inspection', 'device:cat1_latest_report_filed', 'device:cat5_latest_report_filed',
+                'device:device_type', 'device:machine_type', 'context:bin'
+            ]);
+            arrange(byId.buildings, [
+                'context:address', 'context:bin', 'context:device_count', pending,
+                context('open', 'Open violations', row => totals.get(row.group).open), month,
+                context('scope', 'Completed scope', row => plans.get(row.group)?.completionType || ''),
+                context('code', 'Code number', row => plans.get(row.group)?.addressCode || ''),
+                context('note', 'Building note', row => plans.get(row.group)?.note || ''), 'context:source'
+            ]);
+            arrange(byId.planning, [
+                'context:address', 'planning:scheduled_month', pending,
+                'planning:scheduled_pvi_dates', 'planning:deadline_pvi_date',
+                'planning:scheduled_category_dates', 'planning:deadline_cat_date', 'planning:scheduled_unspecified_dates',
+                'planning:completion_scope', 'planning:completion_date', 'planning:on_hold', 'planning:in_process',
+                'planning:address_code', 'planning:building_note', 'context:bin'
+            ]);
+            arrange(byId.violations, [
+                'context:address', 'context:device', 'violation:violation_number', 'violation:violation_status',
+                'violation:violation_issue_date', 'violation:violation_date', 'violation:issue_date',
+                'violation:violation_type', 'violation:violation_description', 'violation:violation_remarks', 'violation:description',
+                context('status', 'Device status', row => row.device.device_status || ''), 'context:bin'
+            ]);
+            for (const row of byId.not_found.rows) {
+                const entry = String(row.value || '').trim().toUpperCase();
+                const bin = entry.match(/^BIN[ :]+(\d+)$/);
+                row.lookupType = bin ? 'BIN' : 'Device / other';
+                row.loaded = bin ? bins.has(bin[1]) : numbers.has(entry);
+            }
+            arrange(byId.not_found, [
+                'context:row', 'not_found:value', context('type', 'Lookup type', row => row.lookupType),
+                context('match', 'Loaded data', row => row.loaded ? 'Match found' : 'No match')
+            ]);
+            return sheets;
+        }
+
         function getMapTableSheet(state, sheetId) {
             return state.sheets.find(sheet => sheet.id === (sheetId || state.activeSheetId)) || state.sheets[0];
         }
@@ -16190,7 +16280,7 @@
                     const originalValue = column.get(row);
                     const valueType = getMapTableValueType(originalValue);
                     const editKey = getMapTableEditKey(sheet.id, entry.rowIndex, column.id);
-                    const attributes = `class="map-table-cell-input${column.multiline ? ' multiline' : ''}" data-map-table-edit="${escapeMapSuggestionHtml(editKey)}" data-map-table-row="${entry.rowIndex}" data-map-table-column="${escapeMapSuggestionHtml(column.id)}" data-map-table-value-type="${valueType}" title="${escapeMapSuggestionHtml(value)}"`;
+                    const attributes = `aria-label="${escapeMapSuggestionHtml(column.label)}" class="map-table-cell-input${column.multiline ? ' multiline' : ''}" data-map-table-edit="${escapeMapSuggestionHtml(editKey)}" data-map-table-row="${entry.rowIndex}" data-map-table-column="${escapeMapSuggestionHtml(column.id)}" data-map-table-value-type="${valueType}" title="${escapeMapSuggestionHtml(value)}"`;
                     const optionList = column.inputType === 'boolean'
                         ? [{ value: 'false', label: 'No' }, { value: 'true', label: 'Yes' }]
                         : (Array.isArray(column.options) ? column.options : null);
@@ -16210,17 +16300,25 @@
                 return `<tr>${cells}</tr>`;
             }).join('') : `<tr><td colspan="${Math.max(1, visibleColumns.length)}" class="map-table-empty">No rows match the current filters.</td></tr>`;
 
+            const previous = grid.querySelector('.map-table-scroll');
+            const offset = previous?.dataset.sheet === sheet.id ? previous.scrollLeft : 0;
             grid.innerHTML = `
+                <div class="map-table-scroll" data-sheet="${sheet.id}">
                 <table class="map-data-grid">
                     <thead><tr>${headers}</tr><tr class="map-table-filter-row">${filters}</tr></thead>
                     <tbody>${body}</tbody>
-                </table>
+                </table></div>
                 <div class="map-table-pagination">
                     <button type="button" data-map-table-page="previous" ${state.page <= 1 ? 'disabled' : ''}>← Previous</button>
                     <span>Page ${state.page} of ${totalPages}</span>
                     <button type="button" data-map-table-page="next" ${state.page >= totalPages ? 'disabled' : ''}>Next →</button>
                 </div>`;
 
+            const deviceIndex = visibleColumns.findIndex(column => ['device:device_number', 'context:device'].includes(column.id));
+            if (deviceIndex === 1) {
+                grid.querySelectorAll('tr > :nth-child(2)').forEach(cell => cell.classList.add('map-table-device-key'));
+            }
+            grid.querySelector('.map-table-scroll').scrollLeft = offset;
             grid.querySelectorAll('[data-map-table-sort]').forEach(button => {
                 button.addEventListener('click', () => {
                     const current = state.sortBySheet[sheet.id] || {};
@@ -16347,7 +16445,7 @@
             }
             if (typeof updateMapControlsPanel === 'function') updateMapControlsPanel();
             if (typeof updateMapCategory5Panel === 'function') updateMapCategory5Panel();
-            state.sheets = buildMapTableSheets();
+            state.sheets = buildEditableMapTableSheets();
             renderMapTableGrid(modal);
             setMapTableStatus(modal, `${editCount} change${editCount !== 1 ? 's' : ''} applied to the MAP data.${saveAfterApply ? ' Saving the MAP file…' : ' Use MAP Save to keep them in the file.'}`, '#27ae60');
             showMapNotification(`${editCount} table edit${editCount !== 1 ? 's' : ''} applied`, '#27ae60');
@@ -17079,7 +17177,7 @@
             const modal = document.createElement('div');
             modal.id = 'mapDataTableModal';
             modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.68);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;';
-            const sheets = buildMapTableSheets();
+            const sheets = buildEditableMapTableSheets();
             modal._mapTableState = {
                 sheets,
                 activeSheetId: 'devices',
@@ -17097,11 +17195,20 @@
             modal.innerHTML = `
                 <style>
                     #mapDataTableModal * { box-sizing:border-box; }
+                    #mapDataTableModal :is(button,input,select,textarea) { margin:0; min-width:0; }
+                    #mapDataTableModal .map-table-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+                    #mapDataTableModal .map-data-grid tbody tr:is(:hover,:focus-within) td { background:color-mix(in srgb,var(--card-bg,#222) 88%,#269d76); }
+                    #mapDataTableModal .map-data-grid td:first-child span { white-space:pre-line; overflow-wrap:anywhere; font-weight:650; }
+                    #mapDataTableModal .map-data-grid td.map-table-readonly { background:var(--panel-bg,#252536); }
+                    @media (min-width:850px) {
+                        #mapDataTableModal .map-data-grid .map-table-device-key { position:sticky; left:clamp(125px,20vw,245px); z-index:2; box-shadow:2px 0 4px rgba(0,0,0,.12); }
+                    }
+                    #mapDataTableModal #mapTableCloseButton { padding:0 6px; }
                     #mapDataTableModal .map-table-shell { width:min(1560px,100%); height:min(900px,100%); background:var(--card-bg,#1e1e2e); color:var(--text-color,#fff); border:1px solid var(--input-border,#444); border-radius:14px; box-shadow:0 18px 60px rgba(0,0,0,.5); display:flex; flex-direction:column; overflow:hidden; }
                     #mapDataTableModal .map-table-header { padding:13px 16px 10px; border-bottom:1px solid var(--input-border,#444); background:var(--panel-bg,#252536); }
                     #mapDataTableModal .map-table-topline { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
-                    #mapDataTableModal .map-table-tabs { display:flex; gap:5px; flex-wrap:wrap; margin-top:10px; }
-                    #mapDataTableModal .map-table-sheet-tab { border:1px solid var(--input-border,#555); background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); border-radius:6px 6px 0 0; padding:6px 11px; cursor:pointer; font-size:12px; font-weight:700; }
+                    #mapDataTableModal .map-table-tabs { display:flex; gap:5px; overflow-x:auto; white-space:nowrap; margin-top:10px; }
+                    #mapDataTableModal .map-table-sheet-tab { flex:none; border:1px solid var(--input-border,#555); background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); border-radius:7px; padding:6px 11px; cursor:pointer; font-size:12px; font-weight:700; }
                     #mapDataTableModal .map-table-sheet-tab.active { background:#198754; border-color:#198754; color:white; }
                     #mapDataTableModal .map-table-toolbar { position:relative; z-index:30; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border-bottom:1px solid var(--input-border,#444); background:var(--card-bg,#1e1e2e); }
                     #mapDataTableModal .map-table-toolbar input, #mapDataTableModal .map-table-toolbar select { background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); border:1px solid var(--input-border,#555); border-radius:6px; padding:7px 9px; font-size:12px; }
@@ -17144,36 +17251,46 @@
                     #mapDataTableModal .map-table-column-badge { flex:0 0 auto; padding:2px 6px; border:1px solid rgba(25,135,84,.28); border-radius:999px; background:rgba(25,135,84,.1); color:#67d6a3; font-size:8px; font-weight:750; text-transform:uppercase; letter-spacing:.04em; }
                     #mapDataTableModal .map-table-column-empty { display:none; padding:25px 12px; color:var(--text-color,#fff); opacity:.54; font-size:11px; text-align:center; }
                     #mapDataTableModal .map-table-column-menu-footer { padding:8px 12px 9px; border-top:1px solid var(--input-border,#444); color:var(--text-color,#fff); opacity:.48; font-size:9px; text-align:center; }
-                    #mapDataTableModal #mapTableGrid { position:relative; isolation:isolate; flex:1; min-height:0; overflow:auto; background:var(--card-bg,#1e1e2e); }
-                    #mapDataTableModal .map-data-grid { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:11px; }
-                    #mapDataTableModal .map-data-grid th, #mapDataTableModal .map-data-grid td { min-width:155px; max-width:260px; height:34px; padding:0; border-right:1px solid var(--input-border,#444); border-bottom:1px solid var(--input-border,#444); background:var(--card-bg,#1e1e2e); }
+                    #mapDataTableModal #mapTableGrid { position:relative; isolation:isolate; display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; background:var(--card-bg,#1e1e2e); }
+                    #mapDataTableModal .map-data-grid { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:12px; }
+                    #mapDataTableModal .map-data-grid th, #mapDataTableModal .map-data-grid td { min-width:112px; max-width:260px; height:34px; padding:0; border-right:1px solid var(--input-border,#444); border-bottom:1px solid var(--input-border,#444); background:var(--card-bg,#1e1e2e); }
                     #mapDataTableModal .map-data-grid thead { position:sticky; top:0; z-index:20; filter:drop-shadow(0 2px 2px rgba(0,0,0,.22)); }
                     #mapDataTableModal .map-data-grid th { position:relative; height:34px; background:var(--panel-bg,#252536); }
                     #mapDataTableModal .map-data-grid thead .map-table-filter-row th { height:33px; }
-                    #mapDataTableModal .map-data-grid th:first-child, #mapDataTableModal .map-data-grid td:first-child { position:sticky; left:0; z-index:3; min-width:220px; max-width:280px; }
+                    #mapDataTableModal .map-data-grid th:first-child, #mapDataTableModal .map-data-grid td:first-child { position:sticky; left:0; z-index:3; min-width:clamp(125px,20vw,245px); max-width:clamp(125px,20vw,245px); }
                     #mapDataTableModal .map-data-grid th:first-child { z-index:22; }
-                    #mapDataTableModal .map-data-grid th button { width:100%; height:100%; border:0; background:transparent; color:var(--header-color,var(--text-color,#fff)); cursor:pointer; padding:7px 9px; text-align:left; font:inherit; font-weight:800; white-space:nowrap; }
-                    #mapDataTableModal .map-data-grid th input { width:calc(100% - 8px); margin:3px 4px; padding:4px 6px; border:1px solid var(--input-border,#555); border-radius:4px; background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); font-size:10px; }
+                    #mapDataTableModal .map-data-grid th button { width:100%; height:100%; border:0; background:transparent; color:var(--header-color,var(--text-color,#fff)); cursor:pointer; padding:7px 9px; text-align:left; font:inherit; font-weight:800; white-space:normal; }
+                    #mapDataTableModal .map-data-grid th input { width:calc(100% - 8px); display:block; margin:3px 4px; padding:4px 6px; border:1px solid var(--input-border,#555); border-radius:4px; background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); font-size:10px; }
                     #mapDataTableModal .map-table-cell-input { width:100%; height:33px; border:0; outline:0; padding:6px 8px; background:transparent; color:var(--text-color,#fff); font:inherit; text-overflow:ellipsis; }
                     #mapDataTableModal select.map-table-cell-input { cursor:pointer; }
                     #mapDataTableModal textarea.map-table-cell-input.multiline { display:block; height:52px; min-height:52px; padding-top:7px; resize:vertical; line-height:1.35; white-space:pre-wrap; }
                     #mapDataTableModal .map-table-cell-input:focus { background:rgba(25,135,84,.12); box-shadow:inset 0 0 0 2px #198754; }
                     #mapDataTableModal .map-table-cell-input.edited { background:rgba(255,152,0,.13); box-shadow:inset 3px 0 0 #ff9800; }
-                    #mapDataTableModal .map-table-readonly { background:var(--panel-bg,#252536); color:var(--text-color,#fff); opacity:.78; }
+                    #mapDataTableModal .map-table-readonly { background:var(--panel-bg,#252536); color:var(--text-color,#fff);  }
                     #mapDataTableModal .map-table-readonly span { display:block; padding:7px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
                     #mapDataTableModal .map-table-empty { padding:30px!important; text-align:center; opacity:.65; }
-                    #mapDataTableModal .map-table-pagination { position:sticky; left:0; display:flex; align-items:center; justify-content:center; gap:12px; width:100vw; max-width:100%; padding:8px; border-top:1px solid var(--input-border,#444); background:var(--panel-bg,#252536); font-size:11px; }
+                    #mapDataTableModal .map-table-pagination { position:sticky; left:0; display:flex; align-items:center; justify-content:center; gap:12px; width:100%; flex:none; padding:8px; border-top:1px solid var(--input-border,#444); background:var(--panel-bg,#252536); font-size:11px; }
                     #mapDataTableModal .map-table-pagination button, #mapDataTableModal .map-table-footer button { border:1px solid var(--input-border,#555); border-radius:6px; padding:7px 11px; background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); cursor:pointer; font-size:12px; font-weight:700; }
                     #mapDataTableModal button:disabled { opacity:.45; cursor:not-allowed; }
                     #mapDataTableModal .map-table-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:10px 13px; border-top:1px solid var(--input-border,#444); background:var(--panel-bg,#252536); }
                     @media (max-width:700px) { #mapDataTableModal { padding:0!important; } #mapDataTableModal .map-table-shell { border-radius:0; } #mapDataTableModal .map-table-column-menu { position:fixed; top:104px; right:10px; bottom:54px; left:10px; width:auto; max-height:none; border-radius:12px; } #mapDataTableModal .map-table-column-list { flex:1; } }
+                    #mapDataTableModal [data-sheet="not_found"] :is(th,td):first-child { min-width:76px; width:76px; max-width:76px; }
+                    @media (max-width:700px) {
+                        #mapDataTableModal .map-table-header, #mapDataTableModal .map-table-toolbar, #mapDataTableModal .map-table-footer { padding:8px; gap:6px; }
+                        #mapDataTableModal .map-table-toolbar > input { flex:1 0 100%!important; }
+                        #mapDataTableModal .map-table-footer button { font-size:11px; padding:7px; }
+                        #mapDataTableModal .map-table-footer > div:last-child { gap:4px!important; }
+                        #mapDataTableModal #mapTableCancelButton, #mapDataTableModal #mapTableDirtyCount + span { display:none; }
+                        #mapDataTableModal .map-table-toolbar > label { font-size:0!important; gap:0!important; }
+                        #mapDataTableModal #mapTableResultSummary { width:100%; }
+                    }
                 </style>
                 <div class="map-table-shell" role="dialog" aria-modal="true" aria-labelledby="mapTableTitle">
                     <div class="map-table-header">
                         <div class="map-table-topline">
                             <div>
                                 <h3 id="mapTableTitle" style="margin:0;color:var(--header-color);font-size:17px;">▦ Editable MAP Table View</h3>
-                                <div style="margin-top:3px;font-size:11px;opacity:.68;">Edit loaded data and saved planning details. Building Address and context columns are locked to protect map grouping.</div>
+                                <div style="margin-top:3px;font-size:11px;opacity:.68;">Shaded cells are read-only. Summaries update when you apply changes.</div>
                             </div>
                             <button type="button" id="mapTableCloseButton" aria-label="Close Table View" style="border:0;background:none;color:var(--text-color);font-size:24px;line-height:1;cursor:pointer;">×</button>
                         </div>
@@ -17182,14 +17299,14 @@
                         </div>
                     </div>
                     <div class="map-table-toolbar">
-                        <input id="mapTableGlobalFilter" type="search" placeholder="Filter all columns…" aria-label="Filter all table columns" style="flex:1 1 260px;min-width:180px;">
+                        <input id="mapTableGlobalFilter" type="search" placeholder="Search visible columns or AKA…" aria-label="Search visible columns or AKA" style="flex:1 1 260px;min-width:180px;">
                         <button type="button" id="mapTableClearFilters">Clear Filters</button>
                         <details id="mapTableColumnChooser" class="map-table-column-picker">
                             <summary id="mapTableColumnSummary">Columns</summary>
                             <div id="mapTableColumnMenu" class="map-table-column-menu"></div>
                         </details>
                         <label style="display:flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;">Rows per page
-                            <select id="mapTablePageSize"><option value="50">50</option><option value="100">100</option><option value="250">250</option></select>
+                            <select id="mapTablePageSize" aria-label="Rows per page"><option value="50">50</option><option value="100">100</option><option value="250">250</option></select>
                         </label>
                         <span id="mapTableResultSummary" style="font-size:11px;opacity:.72;"></span>
                     </div>
