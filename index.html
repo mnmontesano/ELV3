@@ -16235,6 +16235,22 @@
             });
         }
 
+        function getMapTableBuildingCounts(filteredRows) {
+            // Several devices or violations can refer to the same loaded building.
+            const counts = new Map();
+            for (const { row } of filteredRows) {
+                const group = row.group;
+                if (group && !counts.has(group)) {
+                    counts.set(group, Array.isArray(group.devices) ? group.devices.length : 0);
+                }
+            }
+            return counts;
+        }
+
+        function mapTableDeviceTotal(count) {
+            return count + (count === 1 ? ' device' : ' devices');
+        }
+
         function renderMapTableGrid(modal) {
             const state = modal && modal._mapTableState;
             const grid = modal && modal.querySelector('#mapTableGrid');
@@ -16257,11 +16273,20 @@
             });
             renderMapTableColumnChooser(modal, sheet);
 
+            const searching = state.globalFilter.trim() || String(columnFilters['context:address'] || '').trim();
+            const buildingCounts = searching ? getMapTableBuildingCounts(filteredRows) : new Map();
+            const buildingSummary = modal.querySelector('#mapTableBuildingSummary');
+            buildingSummary.hidden = !buildingCounts.size;
+            if (buildingCounts.size) {
+                const total = Array.from(buildingCounts.values()).reduce((sum, count) => sum + count, 0);
+                buildingSummary.textContent = mapTableDeviceTotal(total) + (buildingCounts.size === 1
+                    ? ' at this building' : ' across ' + buildingCounts.size + ' buildings');
+            }
             const resultSummary = modal.querySelector('#mapTableResultSummary');
             if (resultSummary) {
                 const firstNumber = filteredRows.length ? start + 1 : 0;
                 const lastNumber = Math.min(start + state.pageSize, filteredRows.length);
-                resultSummary.textContent = `Showing ${firstNumber}–${lastNumber} of ${filteredRows.length} ${sheet.label.toLowerCase()} (${sheet.rows.length} total)`;
+                resultSummary.textContent = `Showing ${firstNumber}–${lastNumber} of ${filteredRows.length} ${sheet.label.toLowerCase()} (${sheet.rows.length} in tab)`;
             }
 
             const headers = visibleColumns.map(column => {
@@ -16275,7 +16300,10 @@
                     const row = sheet.rows[entry.rowIndex];
                     const isReadOnly = column.readOnly || (typeof column.isReadOnly === 'function' && column.isReadOnly(row));
                     if (isReadOnly) {
-                        return `<td class="map-table-readonly" title="${escapeMapSuggestionHtml(value)}"><span>${escapeMapSuggestionHtml(value)}</span></td>`;
+                        const count = column.id === 'context:address' && buildingCounts.size > 1
+                            ? buildingCounts.get(row.group) : undefined;
+                        const detail = count === undefined ? '' : `<small class="map-table-device-total">${mapTableDeviceTotal(count)}</small>`;
+                        return `<td class="map-table-readonly" title="${escapeMapSuggestionHtml(value)}"><span>${escapeMapSuggestionHtml(value)}</span>${detail}</td>`;
                     }
                     const originalValue = column.get(row);
                     const valueType = getMapTableValueType(originalValue);
@@ -17196,6 +17224,8 @@
                 <style>
                     #mapDataTableModal * { box-sizing:border-box; }
                     #mapDataTableModal :is(button,input,select,textarea) { margin:0; min-width:0; }
+                    #mapDataTableModal .map-table-device-total { color:var(--header-color,#429aff); font-size:12px; font-weight:700; }
+                    #mapDataTableModal td .map-table-device-total { display:block; padding:0 8px 6px; }
                     #mapDataTableModal .map-table-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
                     #mapDataTableModal .map-data-grid tbody tr:is(:hover,:focus-within) td { background:color-mix(in srgb,var(--card-bg,#222) 88%,#269d76); }
                     #mapDataTableModal .map-data-grid td:first-child span { white-space:pre-line; overflow-wrap:anywhere; font-weight:650; }
@@ -17308,6 +17338,7 @@
                         <label style="display:flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;">Rows per page
                             <select id="mapTablePageSize" aria-label="Rows per page"><option value="50">50</option><option value="100">100</option><option value="250">250</option></select>
                         </label>
+                        <strong id="mapTableBuildingSummary" class="map-table-device-total" role="status" hidden></strong>
                         <span id="mapTableResultSummary" style="font-size:11px;opacity:.72;"></span>
                     </div>
                     <div id="mapTableStatus" role="status" style="display:none;padding:7px 12px;border-bottom:1px solid var(--input-border);background:rgba(25,135,84,.08);font-size:11px;font-weight:700;"></div>

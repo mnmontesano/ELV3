@@ -68,3 +68,12 @@ for (const sheet of [devices, buildings, planning, violations]) {
     state.globalFilter = 'unrelated';
     assert.equal(filter(state, sheet).length, 0);
 }
+
+const countCode = html.slice(html.indexOf('function getMapTableBuildingCounts('), html.indexOf('function renderMapTableGrid('));
+const countsFor = vm.runInNewContext(countCode + '\ngetMapTableBuildingCounts');
+group.devices = Array.from({ length: 60 }, () => ({}));
+const other = { devices: [{}] };
+const matches = Array.from({ length: 65 }, () => ({ row: { group } }));
+assert.equal(countsFor(matches.slice(0, 1)).get(group), 60);
+assert.deepEqual([...countsFor([...matches, { row: { group: other } }, { row: { group: null } }]).values()], [60, 1]);
+assert.equal(countsFor([]).size, 0);
