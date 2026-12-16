@@ -400,7 +400,6 @@
         <button onclick="showTab('dates')" id="datesTab" class="tab-button">DATES</button>
         <button onclick="showTab('pdf')" id="pdfTab" class="tab-button" style="display: none;">PDF</button>
         <button onclick="showTab('resources')" id="resourcesTab" class="tab-button">RESOURCES</button>
-        <button onclick="showTab('devices')" id="devicesTab" class="tab-button" style="display: none;">DEVICES</button>
     </div>
 
     <!-- Dropdown-based Tabs (visible on small screens) -->
@@ -412,7 +411,6 @@
             <option value="dates">DATES</option>
             <!-- <option value="pdf">PDF</option> -->
             <option value="resources">RESOURCES</option>
-            <!-- <option value="devices">DEVICES</option> -->
         </select>
     </div>
 
@@ -3305,15 +3303,6 @@
                 </button>
             </div>
             <input id="mapTabMapViewImportInput" type="file" accept=".json,application/json" style="display: none;" onchange="handleMapViewImport(event)">
-        </div>
-    </div>
-
-    <div id="devicesContent" class="content-section" style="display: none;">
-        <div style="width: 100%; height: calc(100vh - 100px); border: none;">
-            <iframe src="device_search.html" 
-                    style="width: 100%; height: 100%; border: none; background: #1c1c1c;"
-                    title="Device Search">
-            </iframe>
         </div>
     </div>
 
@@ -17515,6 +17504,16 @@
             return keys;
         }
 
+        function isMapScheduleFilter(filterValue) {
+            return ['scheduled', 'scheduled-cat', 'scheduled-pvi'].includes(filterValue);
+        }
+
+        function additionalLocationMatchesSchedule(location, filterValue, bins, labels) {
+            if (!location || !isMapScheduleFilter(filterValue) || !bins) return false;
+            const key = getAdditionalLocationCompletionKey(location);
+            return !!key && bins.has(key) && mapBuildingMatchesActiveMonthScope({ bin: key }, labels);
+        }
+
         function getMapViewFilterBins(view, filterValue) {
             const binGroups = (view.lastBulkSearchResults && view.lastBulkSearchResults.binGroups) || {};
             const allBins = Object.keys(binGroups).map(String);
@@ -17594,9 +17593,14 @@
                 });
                 return keys;
             }
-            if (filterValue === 'scheduled') return new Set(allBins.filter(bin => mapViewHasScheduledDates(view, bin)));
-            if (filterValue === 'scheduled-cat') return new Set(allBins.filter(bin => mapViewHasScheduledType(view, bin, 'category')));
-            if (filterValue === 'scheduled-pvi') return new Set(allBins.filter(bin => mapViewHasScheduledType(view, bin, 'pvi')));
+            if (isMapScheduleFilter(filterValue)) {
+                // Newly added jobs can have dates before they appear in bulk search results.
+                const keys = new Set([...allBins, ...Object.keys(view.testDates || {})]);
+                const type = filterValue === 'scheduled-pvi' ? 'pvi' : 'category';
+                return new Set([...keys].filter(key => filterValue === 'scheduled'
+                    ? mapViewHasScheduledDates(view, key)
+                    : mapViewHasScheduledType(view, key, type)));
+            }
             if (filterValue === 'hide-scheduled') return new Set(allBins.filter(bin => mapViewPassesHideScheduledCompletedFilter(view, bin)));
             if (filterValue === 'notes') return new Set(Object.keys(view.notes || {}).map(String));
             if (filterValue === 'deadlines') {
@@ -17841,7 +17845,7 @@
                     }
                     return;
                 }
-                if (filterValue === 'dob-not-completed') {
+                if (filterValue === 'dob-not-completed' || additionalLocationMatchesSchedule(location, filterValue, bins, monthLabels)) {
                     const key = getAdditionalLocationCompletionKey(location);
                     const bin = location && location.bin ? String(location.bin) : '';
                     const match = (key && bins.has(String(key))) || (bin && bins.has(bin));
@@ -20958,6 +20962,16 @@
                         : bins.has(String(building.bin));
                     return matchesFilter && mapBuildingMatchesActiveMonthScope(building, labels);
                 }).length;
+                if (isMapScheduleFilter(mapViewFilter)) {
+                    const counted = new Set((mapBuildingsData || []).filter(Boolean).map(building => String(building.bin)));
+                    (viewForFilter.additionalLocations || []).forEach(location => {
+                        if (!additionalLocationMatchesSchedule(location, mapViewFilter, bins, labels)
+                            || shouldHideCompletedAdditionalLocation(location)) return;
+                        const key = getAdditionalLocationCompletionKey(location);
+                        if (!counted.has(key)) scopedMapViewCount++;
+                        counted.add(key);
+                    });
+                }
                 if (mapViewFilter === 'no-address-code') {
                     (getAdditionalLocations() || []).forEach(location => {
                         if (shouldHideCompletedAdditionalLocation(location)) return;
@@ -38499,7 +38513,8 @@
                         && (!getAdditionalLocationCompletionKey(location) || (mapViewBins && mapViewBins.has(String(getAdditionalLocationCompletionKey(location)))));
                     const shouldShowAdditional = matchedAdditionalIndexes.has(index) || (
                         !shouldHideCompletedAdditionalLocation(location) &&
-                        (missingCodePin || (mapViewFilter !== 'no-address-code' && passthroughPin) || !hasMapViewFilter)
+                        (additionalLocationMatchesSchedule(location, mapViewFilter, mapViewBins, monthLabels)
+                            || missingCodePin || (mapViewFilter !== 'no-address-code' && passthroughPin) || !hasMapViewFilter)
                     );
                     if (shouldShowAdditional) {
                         if (!buildingMap.hasLayer(marker)) buildingMap.addLayer(marker);
