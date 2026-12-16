@@ -30,12 +30,14 @@ const context = {
     bounds: { extend() {} }, viewport: { contains: () => true }
 };
 vm.createContext(context);
+vm.runInContext(html.match(/const ALL_MONTHS = .*?;/)[0], context);
 for (const name of [
     'getAdditionalLocationCompletionKey', 'normalizeMapDateList', 'normalizeMapScheduleType',
     'normalizeMapScheduleRecord', 'getMapScheduleDates', 'getTestDatesForBin', 'mapScheduleDateYear',
     'mapScheduleDatesThroughYear', 'filterMapScheduleDatesThroughThisYear', 'filterMapScheduleDatesForMapYear',
     'mapViewHasScheduledDates', 'mapViewHasScheduledType', 'mapViewIsCompleted', 'isMapScheduleFilter',
-    'additionalLocationMatchesSchedule', 'getMapViewFilterBins', 'mapBuildingMatchesActiveMonthScope'
+    'additionalLocationMatchesSchedule', 'getMapViewFilterBins', 'mapBuildingMatchesActiveMonthScope',
+    'mapViewMatchesMonthScope', 'buildingMatchesMapViewFilter'
 ]) {
     const start = html.indexOf('        function ' + name + '(');
     assert.ok(start >= 0, name);
@@ -58,5 +60,21 @@ context.apply('scheduled');
 assert.deepEqual([...visible].sort(), [0, 1, 2]);
 context.activeMonthFilters.add('December');
 context.apply('scheduled-pvi');
-assert.deepEqual([...visible], [0]);
+assert.deepEqual([...visible].sort(), [0, 1], 'unlabeled custom pin uses its PVI date');
+context.monthLabels['1000001'] = 'April';
+context.apply('scheduled-pvi');
+assert.deepEqual([...visible], [1], 'explicit month wins');
+
+context.activeMonthFilters = new Set(['September', 'October', 'November', 'December']);
+for (const bin of ['1000004', '1000005']) {
+    view.lastBulkSearchResults.binGroups[bin] = { devices: [{}] };
+    view.testDates[bin] = { pvi: ['2026-12-21'], category: ['2026-04-01'] };
+    const matches = filter => context.buildingMatchesMapViewFilter({ bin }, filter, view, null, context.monthLabels);
+    assert.equal(matches('scheduled-pvi'), true);
+    assert.equal(matches('scheduled'), true);
+    assert.equal(matches('scheduled-cat'), false);
+    assert.equal(matches('no-month'), false);
+    view.testDates[bin].pvi = ['2026-04-01', '2027-12-21'];
+    assert.equal(matches('scheduled-pvi'), false);
+}
 console.log('Scheduled location checks passed');

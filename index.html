@@ -17511,7 +17511,7 @@
         function additionalLocationMatchesSchedule(location, filterValue, bins, labels) {
             if (!location || !isMapScheduleFilter(filterValue) || !bins) return false;
             const key = getAdditionalLocationCompletionKey(location);
-            return !!key && bins.has(key) && mapBuildingMatchesActiveMonthScope({ bin: key }, labels);
+            return !!key && bins.has(key) && mapViewMatchesMonthScope({ bin: key }, labels, filterValue);
         }
 
         function getMapViewFilterBins(view, filterValue) {
@@ -17633,6 +17633,16 @@
             return activeMonthFilters.has(monthLabels[building.bin]);
         }
 
+        function mapViewMatchesMonthScope(building, labels, filterValue) {
+            const monthLabels = labels || getMapMonthLabels();
+            if (mapBuildingMatchesActiveMonthScope(building, monthLabels)) return true;
+            // Keep assigned planning months authoritative. New jobs may only have a test date.
+            if (!isMapScheduleFilter(filterValue) || monthLabels[building.bin]) return false;
+            const type = filterValue === 'scheduled-pvi' ? 'pvi' : filterValue === 'scheduled-cat' ? 'category' : undefined;
+            const dates = filterMapScheduleDatesForMapYear(getTestDatesForBin(building.bin, type));
+            return dates.some(date => activeMonthFilters.has(ALL_MONTHS[Number(date.slice(5, 7)) - 1]));
+        }
+
         function buildingMatchesMapViewFilter(building, filterValue, view, bins, monthLabels) {
             if (!building) return false;
             if (!filterValue || filterValue === 'all') return isBuildingVisibleInCurrentMapFilters(building);
@@ -17661,7 +17671,7 @@
                 matchesFilter = filterBins.has(String(building.bin));
             }
 
-            return matchesFilter && mapBuildingMatchesActiveMonthScope(building, monthLabels || activeView.monthLabels);
+            return matchesFilter && mapViewMatchesMonthScope(building, monthLabels || activeView.monthLabels, filterValue);
         }
 
         function showMapHideScheduledMonthModal() {
@@ -20960,7 +20970,7 @@
                     const matchesFilter = mapViewFilter === 'hide-scheduled'
                         ? mapViewPassesHideScheduledCompletedFilter(viewForFilter, building.bin, building)
                         : bins.has(String(building.bin));
-                    return matchesFilter && mapBuildingMatchesActiveMonthScope(building, labels);
+                    return matchesFilter && mapViewMatchesMonthScope(building, labels, mapViewFilter);
                 }).length;
                 if (isMapScheduleFilter(mapViewFilter)) {
                     const counted = new Set((mapBuildingsData || []).filter(Boolean).map(building => String(building.bin)));
