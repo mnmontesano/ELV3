@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const groups = vm.runInNewContext(html.match(/const MAP_SETTINGS_CATEGORIES = (\[[\s\S]*?\]);/)[1]);
+const sections = [...html.matchAll(/class="mcp-body" id="([^"]+)"/g)].map(match => match[1]);
+const grouped = Array.from(groups).flatMap(group => group[3]);
+assert.equal(groups.length, 7);
+assert.equal(new Set(groups.map(group => group[0])).size, groups.length);
+assert.deepEqual(grouped.sort(), sections.sort(), 'Each Settings section appears exactly once');
+assert.deepEqual(Array.from(groups).filter(group => group[2]).map(group => group[1]),
+    ['Quick Access', 'Scheduling', 'Needs Attention']);
+console.log('Settings categories cover all ' + sections.length + ' sections');
+
+const matches = vm.runInNewContext('(' + html.match(/function mapSettingsMatches\(text, terms\) \{[\s\S]*?\n        \}/)[0] + ')');
+assert.ok(matches('Tools Missing Devices', ['devices', 'missing']));
+assert.ok(matches('Tools Missing Devices', ['tools']));
+assert.ok(matches('Scheduling Scheduled Test Dates', ['test']));
+assert.ok(!matches('Scheduling Testing Deadlines', ['test', 'dates']));
+assert.ok(matches('Quick Access Favorites', []));
+
+const titles = [...html.matchAll(/<span class="mcp-title">(.+?)<\/span>\s*<span class="mcp-arrow"/g)];
+assert.equal(titles.length, sections.length);
+for (const [, title] of titles) {
+    assert.match(title, /<svg aria-hidden="true".*<\/svg><span class="mcp-label">/);
+    if (title.includes('Count"')) assert.match(title, /class="mcp-count" data-tone="(urgent|pending|info|complete)"/);
+}

@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 assert.match(html, /id="mcpDobNotCompleted"/);
-assert.match(html, /DOB Not Completed - <span id="mapDobNotCompletedCount">/);
+assert.match(html, /DOB Not Completed<\/span> <span id="mapDobNotCompletedCount" class="mcp-count"/);
 assert.match(html, /id="dobNotCompletedList"/);
 assert.match(html, /id="mapDobNotCompletedTypeFilter"/);
 assert.match(html, /id="mapDobNotCompletedMarkedFilter"/);

@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 assert.match(html, /id="mcpReview"/);
-assert.match(html, /Review - <span id="mapReviewCount">/);
+assert.match(html, /Review<\/span> <span id="mapReviewCount" class="mcp-count"/);
 assert.match(html, /id="reviewBuildingsList"/);
 assert.match(html, /id="mapReviewDeviceCount"/);
 assert.match(html, /Devices to review/);
