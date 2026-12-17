@@ -15,7 +15,7 @@
     </script>
     <title>Vertical Terminal</title>
     <link rel="icon" type="image/png" href="logo.png">
-    <link rel="stylesheet" href="styles.css?v=20261216-filter-left">
+    <link rel="stylesheet" href="styles.css?v=20261217-uncategorize">
     <!-- Pinned, locally hosted libraries for user-supplied document parsing. -->
     <script src="vendor/pdf-lib/pdf-lib.min.js?v=1.17.1"></script>
     
@@ -33837,6 +33837,27 @@
             toolbar.className = 'mcp-category-actions';
             menu.appendChild(toolbar);
             const toggles = [];
+            const flatButton = document.createElement('button');
+            flatButton.type = 'button';
+            flatButton.id = 'mapSettingsUncategorizeButton';
+
+            function setSettingsCategorized(categorized) {
+                menu.classList.toggle('mcp-uncategorized', !categorized);
+                flatButton.textContent = categorized ? 'Uncategorize' : 'Categorize';
+                flatButton.setAttribute('aria-pressed', String(!categorized));
+                flatButton.title = categorized
+                    ? 'Show every setting in one list, without category groups'
+                    : 'Group settings back into categories';
+                toolbar.querySelectorAll('.mcp-category-expand').forEach(button => {
+                    button.hidden = !categorized;
+                });
+                try { localStorage.setItem('mapSettingsCategorized', categorized ? 'true' : 'false'); } catch {}
+            }
+
+            flatButton.addEventListener('click', () => {
+                setSettingsCategorized(menu.classList.contains('mcp-uncategorized'));
+            });
+            toolbar.appendChild(flatButton);
 
             function setExpanded(button, expanded) {
                 button.setAttribute('aria-expanded', String(expanded));
@@ -33874,10 +33895,16 @@
             for (const expand of [true, false]) {
                 const button = document.createElement('button');
                 button.type = 'button';
+                button.className = 'mcp-category-expand';
                 button.textContent = expand ? 'Expand all' : 'Collapse all';
                 button.addEventListener('click', () => toggles.forEach(toggle => setExpanded(toggle, expand)));
                 toolbar.appendChild(button);
             }
+            let categorized = true;
+            try {
+                if (localStorage.getItem('mapSettingsCategorized') === 'false') categorized = false;
+            } catch {}
+            setSettingsCategorized(categorized);
             panelBody.querySelector('.mcp-menu-footer').before(menu);
             const filterSettings = addMapSettingsSearch(panelBody, menu);
             const pinnedGroup = menu.querySelector('#mapSettingsGroup-pinned').parentElement;
