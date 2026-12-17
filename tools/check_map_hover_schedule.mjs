@@ -153,7 +153,11 @@ assert.match(transitWithNote, /Use north entrance/);
 assert.doesNotMatch(transitWithNote, /No device testing dates on file/);
 delete context.notes['loc:1,2'];
 assert.match(context.getAdditionalLocationKindTooltipHtml({ isHouse: true }), />House</);
-assert.match(context.getAdditionalLocationKindTooltipHtml({}), />Custom pin</);
-assert.equal(context.getAdditionalLocationKindTooltipHtml({ bin: '1000001' }), '');
+assert.match(context.getAdditionalLocationKindTooltipHtml({}), />Custom location</);
+assert.match(context.getAdditionalLocationKindTooltipHtml({ bin: '1000001' }), />Custom location</);
+const customWithDevices = context.buildMapTestingAvailabilityTooltipHtml('9 Elm St', devicesHtml, '', 'loc:9', context.getAdditionalLocationKindTooltipHtml({ bin: '1000009' }));
+assert.match(customWithDevices, />Custom location</);
+assert.match(customWithDevices, /1P1/);
+assert.ok(customWithDevices.indexOf('Custom location') < customWithDevices.indexOf('1P1'));
 
 console.log('Hover preview shows scheduled test dates and at most 3 devices.');
