@@ -11390,7 +11390,9 @@
         let mapHold = {};
         let mapTestDates = {};
         let mapDeadlines = {};
-        let mapNotes = {};
+        let mapNotes = {}; // notes for mapNotesYear, the calendar year they were written for
+        let mapNotesYear = new Date().getFullYear();
+        let mapNotesByYear = {}; // year → { BIN → note } for every other year
         let mapAddressCodes = {}; // key: BIN or custom:lat,lng → code number shown with that address
         let mapCat5Bypasses = {}; // key: "BIN::DEVICE_NUMBER" → { bypassed, note, timestamp }
         let mapCat1Bypasses = {}; // key: "BIN::DEVICE_NUMBER" → { bypassed, note, timestamp }
@@ -12092,6 +12094,8 @@
                 testDates: getMapTestDates(),
                 deadlines: getMapDeadlines(),
                 notes: getMapNotes(),
+                notesYear: mapNotesYear,
+                notesByYear: getMapNotesByYear(),
                 addressCodes: getMapAddressCodes(),
                 addressAliases: getMapAddressAliases(),
                 cat5Bypasses: getMapCat5Bypasses(),
@@ -18601,6 +18605,8 @@
                     testDates: view.testDates || {},
                     deadlines: view.deadlines || {},
                     notes: view.notes || {},
+                    notesYear: view.notesYear || null,
+                    notesByYear: view.notesByYear || {},
                     addressCodes: normalizeMapAddressCodes(view.addressCodes),
                     addressAliases: Array.isArray(view.addressAliases) ? view.addressAliases : [],
                     cat5Bypasses: view.cat5Bypasses || {},
@@ -19034,6 +19040,8 @@
                 testDates: testDates,
                 deadlines: source.deadlines || {},
                 notes: source.notes || {},
+                notesYear: source.notesYear || null,
+                notesByYear: source.notesByYear || {},
                 addressCodes: normalizeMapAddressCodes(source.addressCodes),
                 addressAliases: normalizeMapAddressAliases(source.addressAliases),
                 cat5Bypasses: normalizedCat5Bypasses,
@@ -19064,7 +19072,7 @@
             setMapSchedulePlanningYear(getMapInspectionCalendarYear(new Date()), { silent: true });
             if (typeof updateMapFutureYearControls === 'function') updateMapFutureYearControls();
             setMapDeadlines(view.deadlines || {});
-            setMapNotes(view.notes || {});
+            setMapNotes(view.notes || {}, view.notesYear, view.notesByYear);
             setMapAddressCodes(view.addressCodes || {});
             setMapAddressAliases(view.addressAliases || []);
             setMapCat5Bypasses(view.cat5Bypasses || {});
@@ -21631,7 +21639,7 @@
             delete mapDeviceMonitors[bin];
             delete mapTestDates[bin];
             delete mapDeadlines[bin];
-            delete mapNotes[bin];
+            deleteMapNotesForBin(bin);
 
             const searchInput = document.getElementById('mapSearchInput');
             if (searchInput) searchInput.value = '';
@@ -22801,12 +22809,79 @@
             return mapNotes;
         }
 
-        function setMapNotes(notes) {
+        function normalizeMapNotesByYear(value) {
+            const result = {};
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+            Object.entries(value).forEach(([year, notes]) => {
+                if (!/^\d{4}$/.test(year) || !notes || typeof notes !== 'object' || Array.isArray(notes)) return;
+                const kept = {};
+                Object.entries(notes).forEach(([bin, note]) => {
+                    const text = String(note || '').trim();
+                    if (text) kept[bin] = text;
+                });
+                if (Object.keys(kept).length) result[year] = kept;
+            });
+            return result;
+        }
+
+        // Notes belong to a calendar year. When the year turns over, last year's notes
+        // move into mapNotesByYear and any notes already written for the new year
+        // (for example on the advance-year map) become the current notes.
+        function rollMapNotesToCurrentYear() {
+            const current = new Date().getFullYear();
+            if (mapNotesYear === current) return;
+            if (Object.keys(mapNotes).length) {
+                mapNotesByYear[mapNotesYear] = { ...(mapNotesByYear[mapNotesYear] || {}), ...mapNotes };
+            }
+            mapNotes = mapNotesByYear[current] || {};
+            delete mapNotesByYear[current];
+            mapNotesYear = current;
+        }
+
+        function setMapNotes(notes, year, notesByYear) {
             mapNotes = notes && typeof notes === 'object' ? notes : {};
+            mapNotesYear = Number.isInteger(Number(year)) && Number(year) > 0 ? Number(year) : new Date().getFullYear();
+            mapNotesByYear = normalizeMapNotesByYear(notesByYear);
+            rollMapNotesToCurrentYear();
+        }
+
+        function getMapNotesByYear() {
+            return mapNotesByYear;
         }
 
         function getMapNote(bin) {
             return mapNotes[bin] || '';
+        }
+
+        function getMapNoteForYear(bin, year) {
+            if (Number(year) === mapNotesYear) return getMapNote(bin);
+            const notes = mapNotesByYear[year];
+            return (notes && notes[bin]) || '';
+        }
+
+        function setMapNoteForYear(bin, year, value) {
+            const note = String(value || '').trim();
+            if (Number(year) === mapNotesYear) {
+                if (note) mapNotes[bin] = note;
+                else delete mapNotes[bin];
+                return note;
+            }
+            const notes = mapNotesByYear[year] || {};
+            if (note) notes[bin] = note;
+            else delete notes[bin];
+            if (Object.keys(notes).length) mapNotesByYear[year] = notes;
+            else delete mapNotesByYear[year];
+            return note;
+        }
+
+        function deleteMapNotesForBin(bin) {
+            delete mapNotes[bin];
+            Object.keys(mapNotesByYear).forEach(year => setMapNoteForYear(bin, year, ''));
+        }
+
+        // The popup, marker icon, and hover card follow the year the map is showing.
+        function getMapDisplayedNote(bin) {
+            return getMapNoteForYear(bin, getMapDisplayedCalendarYear());
         }
 
         const MAP_ADDRESS_CODE_MAX = 32;
@@ -25378,12 +25453,7 @@
         }
 
         function syncMapNoteDraft(bin, value) {
-            const note = String(value || '').trim();
-            if (note) {
-                mapNotes[bin] = note;
-            } else {
-                delete mapNotes[bin];
-            }
+            const note = setMapNoteForYear(bin, getMapDisplayedCalendarYear(), value);
             refreshMapNoteMarkerIcon(bin);
             scheduleMapLiveTableRefresh();
             return note;
@@ -25464,15 +25534,20 @@
             if (!noteTextarea) return;
 
             const bin = noteTextarea.id.replace(/^mapNote_/, '');
-            const note = getMapNote(bin);
+            const noteYear = getMapDisplayedCalendarYear();
+            const note = getMapNoteForYear(bin, noteYear);
             const hasNote = !!note.trim();
             noteTextarea.value = note;
+            const previousNote = getMapNoteForYear(bin, noteYear - 1);
+            const previousNoteBox = popupRoot.querySelector(`#mapPreviousNote_${bin}`);
+            if (previousNoteBox) previousNoteBox.innerHTML = renderMapPreviousYearNoteHtml(bin, noteYear - 1, previousNote);
+            const showNoteEditor = hasNote || !!previousNote;
 
             const noteEditor = popupRoot.querySelector(`#mapNoteEditor_${bin}`);
             const noteArrow = popupRoot.querySelector(`#mapNoteArrow_${bin}`);
-            if (noteEditor) noteEditor.style.display = hasNote ? 'block' : 'none';
+            if (noteEditor) noteEditor.style.display = showNoteEditor ? 'block' : 'none';
             if (noteArrow) {
-                noteArrow.textContent = hasNote ? '▲' : '▼';
+                noteArrow.textContent = showNoteEditor ? '▲' : '▼';
                 const noteTitle = noteArrow.parentElement ? noteArrow.parentElement.querySelector('span:first-child') : null;
                 if (noteTitle) noteTitle.textContent = `📝 Building Note${hasNote ? ' ✓' : ''}`;
             }
@@ -25967,7 +26042,7 @@
         }
 
         function buildMapTestingAvailabilityTooltipHtml(title, devicesHtml, noteBin, scheduleKey) {
-            const note = noteBin ? String(getMapNote(noteBin) || '').trim() : '';
+            const note = noteBin ? String(getMapDisplayedNote(noteBin) || '').trim() : '';
             const codeKey = scheduleKey || noteBin;
             const code = codeKey ? String(getMapAddressCode(codeKey) || '').trim() : '';
             const scheduleHtml = buildMapScheduledTestDatesTooltipHtml(scheduleKey || noteBin);
@@ -26058,10 +26133,32 @@
             if (arrow) arrow.textContent = isOpen ? '▼' : '▲';
         }
 
+        function renderMapPreviousYearNoteHtml(bin, year, note) {
+            if (!note) return '';
+            return `<details data-map-previous-year-note="${year}" style="margin-top:8px; border:1px solid rgba(96,125,139,0.35); border-radius:6px; background:rgba(96,125,139,0.08);">
+                    <summary style="cursor:pointer; padding:6px 8px; color:var(--text-color); font-size:11px; font-weight:700; user-select:none;">${year} Note</summary>
+                    <div style="padding:0 8px 8px;">
+                        <div style="font-size:11px; line-height:1.4; color:var(--text-color); white-space:pre-wrap; overflow-wrap:anywhere;">${escapeMapSuggestionHtml(note)}</div>
+                        <button type="button" onclick="copyPreviousYearMapNote('${bin}', ${year})"
+                                style="margin:6px 0 0; padding:4px 8px; background:rgba(26,115,232,0.12); color:#1a73e8; border:1px solid rgba(26,115,232,0.35); border-radius:5px; cursor:pointer; font-size:10px; font-weight:700;">Copy into ${year + 1} note</button>
+                    </div>
+                </details>`;
+        }
+
+        function copyPreviousYearMapNote(bin, year) {
+            const textarea = document.getElementById(`mapNote_${bin}`);
+            const previous = getMapNoteForYear(bin, year);
+            if (!textarea || !previous) return;
+            const current = textarea.value.trim();
+            textarea.value = current ? `${current}\n${previous}` : previous;
+            syncMapNoteDraft(bin, textarea.value);
+            textarea.focus();
+        }
+
         function saveMapNote(bin) {
             const textarea = document.getElementById(`mapNote_${bin}`);
             if (!textarea) return;
-            const hadNote = !!mapNotes[bin];
+            const hadNote = !!getMapDisplayedNote(bin);
             const value = syncMapNoteDraft(bin, textarea.value);
             if (value) {
                 addMapActivity(hadNote ? 'Updated building note' : 'Added building note', {
@@ -26071,10 +26168,7 @@
                 });
                 showMapNotification('Building note saved', '#1a73e8');
             } else {
-                if (hadNote) {
-                    addMapActivity('Cleared building note', { type: 'Note', bin });
-                    delete mapNotes[bin];
-                }
+                if (hadNote) addMapActivity('Cleared building note', { type: 'Note', bin });
                 showMapNotification('Building note cleared', '#ff9800');
             }
             hydrateMapBuildingPopupState(document);
@@ -26084,8 +26178,9 @@
         function clearMapNote(bin) {
             const textarea = document.getElementById(`mapNote_${bin}`);
             if (textarea) textarea.value = '';
-            const hadNote = !!mapNotes[bin];
-            delete mapNotes[bin];
+            const year = getMapDisplayedCalendarYear();
+            const hadNote = !!getMapNoteForYear(bin, year);
+            setMapNoteForYear(bin, year, '');
             refreshMapNoteMarkerIcon(bin);
             if (hadNote) addMapActivity('Cleared building note', { type: 'Note', bin });
             showMapNotification('Building note cleared', '#ff9800');
@@ -26096,7 +26191,7 @@
         function clearAllMapNotes() {
             if (confirm('Clear all building notes?')) {
                 const count = Object.keys(mapNotes || {}).length;
-                setMapNotes({});
+                mapNotes = {};
                 if (count > 0) addMapActivity('Cleared all building notes', { type: 'Note', details: `${count} note${count !== 1 ? 's' : ''} cleared` });
                 showMapNotification('All building notes cleared', '#ff9800');
                 updateMapControlsPanel();
@@ -37299,7 +37394,7 @@
             const useCompletionMarkerStyle = isCompleted && completionType !== 'PVI' && completionType !== 'Category';
             const isInProcess = building.isInProcess;
             const isHold = building.isHold;
-            const hasBuildingNote = !!getMapNote(building.bin).trim();
+            const hasBuildingNote = !!getMapDisplayedNote(building.bin).trim();
             const isSelected = !!(mapSelectMode && mapSelectedBins && mapSelectedBins.has(String(building.bin)));
 
             let markerColor;
@@ -37807,7 +37902,7 @@
                 
                 // Get current month label for this building
                 const currentMonthLabel = getMonthLabel(building.bin);
-                const rawBuildingNote = getMapNote(building.bin);
+                const rawBuildingNote = getMapDisplayedNote(building.bin);
                 const currentBuildingNote = escapeMapSuggestionHtml(rawBuildingNote);
                 const hasBuildingNote = !!rawBuildingNote.trim();
                 // Use local schedule only here — full DOB date rows are hydrated when the popup opens.
@@ -38028,6 +38123,7 @@
                                     <button onclick="clearMapNote('${building.bin}')"
                                             style="flex: 1; padding: 6px 8px; background: rgba(255,107,107,0.12); color: #ff6b6b; border: 1px solid rgba(255,107,107,0.35); border-radius: 5px; cursor: pointer; font-size: 11px; font-weight: 700;">Clear</button>
                                 </div>
+                                <div id="mapPreviousNote_${building.bin}"></div>
                             </div>
                             <div id="mapDeadlineNote_${building.bin}" style="display: none; padding: 0 10px 10px 10px;"></div>
                         </div>

@@ -38,6 +38,7 @@ const context = {
         return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     },
     getMapNote(bin) { return context.notes[bin] || ''; },
+    getMapDisplayedNote(bin) { return context.notes[bin] || ''; },
     getMapTypedScheduleRows(bin) { return (context.schedules[bin] || []).slice(); }
 };
 vm.createContext(context);
