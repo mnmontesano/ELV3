@@ -25396,11 +25396,42 @@
             });
         }
 
+        // On the advance-year map the popup lists that year's dates, and the year before
+        // moves into its own collapsed dropdown so finished work stays easy to look up.
+        function getMapPopupTestDateRows(bin) {
+            if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin), previousYear: 0, previousRows: [] };
+            const shown = getMapDisplayedCalendarYear();
+            const previousYear = shown - 1;
+            return {
+                rows: getMapBuildingTestDateRows(bin, shown).filter(row => mapScheduleDateYear(row.date) >= shown),
+                previousYear,
+                previousRows: getMapBuildingTestDateRows(bin, previousYear).filter(row => mapScheduleDateYear(row.date) === previousYear)
+            };
+        }
+
+        function countMapTestDateRowDays(rows) {
+            return rows.reduce((sum, row) => sum + (Array.isArray(row.dates) && row.dates.length ? row.dates.length : 1), 0);
+        }
+
+        function renderMapPreviousYearDateRows(year, rows) {
+            if (!year || rows.length === 0) return '';
+            return `<details data-map-previous-year-dates="${year}" style="margin-top:8px; border:1px solid rgba(96,125,139,0.35); border-radius:6px; background:rgba(96,125,139,0.08);">
+                    <summary style="cursor:pointer; padding:6px 8px; color:var(--text-color); font-size:11px; font-weight:700; user-select:none;">${year} Test Dates (${countMapTestDateRowDays(rows)})</summary>
+                    <div style="padding:0 8px 6px;">${renderMapTestDateRowsHtml(rows)}</div>
+                </details>`;
+        }
+
         function renderMapScheduleDateRows(bin) {
-            const rows = getMapBuildingTestDateRows(bin);
+            const { rows, previousYear, previousRows } = getMapPopupTestDateRows(bin);
+            const previousHtml = renderMapPreviousYearDateRows(previousYear, previousRows);
             if (rows.length === 0) {
-                return '<div style="font-size: 11px; opacity: 0.55;">No dates scheduled.</div>';
+                const emptyText = previousYear ? `No ${previousYear + 1} dates scheduled.` : 'No dates scheduled.';
+                return `<div style="font-size: 11px; opacity: 0.55;">${emptyText}</div>${previousHtml}`;
             }
+            return renderMapTestDateRowsHtml(rows) + previousHtml;
+        }
+
+        function renderMapTestDateRowsHtml(rows) {
             const renderedRows = rows.map(row => {
                 const display = formatMapTestDateRange(row.date, row.endDate);
                 const label = row.type === 'pvi' ? 'PVI' : row.type === 'category' ? 'CATEGORY' : 'UNSPECIFIED';
@@ -25446,16 +25477,18 @@
                 if (noteTitle) noteTitle.textContent = `📝 Building Note${hasNote ? ' ✓' : ''}`;
             }
 
-            const dates = getMapBuildingTestDateRows(bin);
+            const popupDates = getMapPopupTestDateRows(bin);
+            const dates = popupDates.rows;
             const hasDates = dates.length > 0;
-            const dateCount = dates.reduce((sum, row) => sum + (Array.isArray(row.dates) && row.dates.length ? row.dates.length : 1), 0);
+            const dateCount = countMapTestDateRowDays(dates);
             const scheduleEditor = popupRoot.querySelector(`#mapScheduleEditor_${bin}`);
             const scheduleArrow = popupRoot.querySelector(`#mapScheduleArrow_${bin}`);
             const scheduleDateList = popupRoot.querySelector(`#mapScheduleDateList_${bin}`);
             const categoryStatus = popupRoot.querySelector(`#mapCategoryCompletionStatus_${bin}`);
-            if (scheduleEditor) scheduleEditor.style.display = hasDates ? 'block' : 'none';
+            const showEditor = hasDates || popupDates.previousRows.length > 0;
+            if (scheduleEditor) scheduleEditor.style.display = showEditor ? 'block' : 'none';
             if (scheduleArrow) {
-                scheduleArrow.textContent = hasDates ? '▲' : '▼';
+                scheduleArrow.textContent = showEditor ? '▲' : '▼';
                 const scheduleTitle = scheduleArrow.parentElement ? scheduleArrow.parentElement.querySelector('span:first-child') : null;
                 const hasScheduledRows = dates.some(row => row.source === 'scheduled');
                 const hasCompletedRows = dates.some(row => row.source === 'completed');
