@@ -19,7 +19,7 @@ assert.doesNotMatch(html, /MAP_AVAILABILITY_TOOLTIP_MAX_ROWS = 8/);
 assert.match(html, /buildMapScheduledTestDatesTooltipHtml\(scheduleKey \|\| noteBin\)/);
 assert.match(
     html,
-    /attachMapTestingAvailabilityTooltip\(additionalMarker, additionalMarker\._mapMarkerMeta\.title, \{ readyDevices, notReadyDevices, completedDevices \}, new Date\(\)\.getFullYear\(\), location\.bin \? String\(location\.bin\) : '', location\.bin \? String\(location\.bin\) : getAdditionalLocationCompletionKey\(location\)\)/
+    /attachMapTestingAvailabilityTooltip\(additionalMarker, additionalMarker\._mapMarkerMeta\.title, \{ readyDevices, notReadyDevices, completedDevices \}, new Date\(\)\.getFullYear\(\), location\.bin \? String\(location\.bin\) : '', location\.bin \? String\(location\.bin\) : getAdditionalLocationCompletionKey\(location\), getAdditionalLocationKindTooltipHtml\(location\)\)/
 );
 
 const schedules = {};
@@ -39,7 +39,9 @@ const context = {
     },
     getMapNote(bin) { return context.notes[bin] || ''; },
     getMapDisplayedNote(bin) { return context.notes[bin] || ''; },
-    getMapTypedScheduleRows(bin) { return (context.schedules[bin] || []).slice(); }
+    getMapTypedScheduleRows(bin) { return (context.schedules[bin] || []).slice(); },
+    MAP_TRANSPORTATION_COLOR: '#1565c0',
+    getTransportationTrainSvg() { return '<svg data-train></svg>'; }
 };
 vm.createContext(context);
 vm.runInContext([
@@ -137,5 +139,21 @@ context.schedules['1000003'] = [{ type: 'pvi', date: '2026-10-28', source: 'sche
 const after = context.buildMapTestingAvailabilityTooltipHtml('1 Main St', '', '', '1000003');
 assert.match(after, /Oct 28, 2026/);
 assert.doesNotMatch(after, /Oct 21, 2026/);
+
+const transitKind = context.getAdditionalLocationKindTooltipHtml({ isTransportation: true, latitude: 1, longitude: 2 });
+assert.match(transitKind, /data-train/);
+assert.match(transitKind, />Transportation</);
+const transitTooltip = context.buildMapTestingAvailabilityTooltipHtml('W 4 St Station', '', '', 'loc:1,2', transitKind);
+assert.match(transitTooltip, /W 4 St Station/);
+assert.match(transitTooltip, />Transportation</);
+assert.doesNotMatch(transitTooltip, /No device testing dates on file/);
+context.notes['loc:1,2'] = 'Use north entrance';
+const transitWithNote = context.buildMapTestingAvailabilityTooltipHtml('W 4 St Station', '', 'loc:1,2', 'loc:1,2', transitKind);
+assert.match(transitWithNote, /Use north entrance/);
+assert.doesNotMatch(transitWithNote, /No device testing dates on file/);
+delete context.notes['loc:1,2'];
+assert.match(context.getAdditionalLocationKindTooltipHtml({ isHouse: true }), />House</);
+assert.match(context.getAdditionalLocationKindTooltipHtml({}), />Custom pin</);
+assert.equal(context.getAdditionalLocationKindTooltipHtml({ bin: '1000001' }), '');
 
 console.log('Hover preview shows scheduled test dates and at most 3 devices.');

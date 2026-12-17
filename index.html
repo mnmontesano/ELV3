@@ -26041,13 +26041,16 @@
             return `<div class="map-availability-schedule"><div class="map-availability-schedule-label">🗓️ ${heading}</div>${lines}</div>`;
         }
 
-        function buildMapTestingAvailabilityTooltipHtml(title, devicesHtml, noteBin, scheduleKey) {
+        function buildMapTestingAvailabilityTooltipHtml(title, devicesHtml, noteBin, scheduleKey, kindHtml) {
             const note = noteBin ? String(getMapDisplayedNote(noteBin) || '').trim() : '';
             const codeKey = scheduleKey || noteBin;
             const code = codeKey ? String(getMapAddressCode(codeKey) || '').trim() : '';
             const scheduleHtml = buildMapScheduledTestDatesTooltipHtml(scheduleKey || noteBin);
             const aliasNames = noteBin ? getMapAddressAliasesForBin(noteBin).map(alias => alias.name) : [];
-            if (!devicesHtml && !note && !scheduleHtml && !aliasNames.length && !code) return '';
+            if (!devicesHtml && !note && !scheduleHtml && !aliasNames.length && !code) {
+                if (!kindHtml) return '';
+                return `<div class="map-availability-title">${escapeMapSuggestionHtml(title)}</div>${kindHtml}`;
+            }
             const codeHtml = code
                 ? `<div class="map-availability-code" style="color:#6d4c41; font-weight:800; margin:-2px 0 4px 0;">Code ${escapeMapSuggestionHtml(code)}</div>`
                 : '';
@@ -26057,21 +26060,44 @@
             const noteHtml = note
                 ? `<div class="map-availability-note"><div class="map-availability-note-label">📝 Notes</div><div class="map-availability-note-text">${escapeMapSuggestionHtml(note)}</div></div>`
                 : '';
-            const deviceSection = devicesHtml || (scheduleHtml
+            const deviceSection = devicesHtml || (scheduleHtml || kindHtml
                 ? ''
                 : '<div class="map-availability-summary" style="opacity:0.75;">No device testing dates on file</div>');
             return `<div class="map-availability-title">${escapeMapSuggestionHtml(title)}</div>
-                ${codeHtml}${aliasHtml}${scheduleHtml}${deviceSection}${noteHtml}`;
+                ${kindHtml || ''}${codeHtml}${aliasHtml}${scheduleHtml}${deviceSection}${noteHtml}`;
+        }
+
+        function getAdditionalLocationKindTooltipHtml(location) {
+            if (!location) return '';
+            let icon;
+            let label;
+            let color;
+            if (location.isTransportation) {
+                icon = getTransportationTrainSvg(MAP_TRANSPORTATION_COLOR, 13);
+                label = 'Transportation';
+                color = MAP_TRANSPORTATION_COLOR;
+            } else if (location.isHouse) {
+                icon = '🏠';
+                label = 'House';
+                color = '#8d6e63';
+            } else if (!location.bin) {
+                icon = '📍';
+                label = 'Custom pin';
+                color = '#00838f';
+            } else {
+                return '';
+            }
+            return `<div class="map-availability-kind" style="display:flex; align-items:center; gap:5px; color:${color}; font-weight:700; margin:-2px 0 4px 0;">${icon}<span>${label}</span></div>`;
         }
 
         // Hover-only: on touch screens a tap already opens the full popup.
         // Content is built on each hover so note edits and scheduled dates show without rebuilding the map.
-        function attachMapTestingAvailabilityTooltip(marker, title, devices, year, noteBin, scheduleKey) {
+        function attachMapTestingAvailabilityTooltip(marker, title, devices, year, noteBin, scheduleKey, kindHtml) {
             if (!marker || !window.matchMedia || !window.matchMedia('(hover: hover)').matches) return;
             const devicesHtml = buildMapTestingAvailabilityDevicesHtml(devices, year);
             const lookupKey = scheduleKey || noteBin;
-            if (!devicesHtml && !noteBin && !lookupKey) return;
-            const tooltipHtml = () => buildMapTestingAvailabilityTooltipHtml(title, devicesHtml, noteBin, lookupKey);
+            if (!devicesHtml && !noteBin && !lookupKey && !kindHtml) return;
+            const tooltipHtml = () => buildMapTestingAvailabilityTooltipHtml(title, devicesHtml, noteBin, lookupKey, kindHtml);
             marker.bindTooltip(tooltipHtml, {
                 direction: 'top',
                 offset: [0, -14],
@@ -38782,7 +38808,7 @@
                 `;
 
                 additionalMarker.bindPopup(additionalPopupContent, mapLocationPopupOptions());
-                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, new Date().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location));
+                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, new Date().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location), getAdditionalLocationKindTooltipHtml(location));
                 attachMapMarkerPopupClickHandler(additionalMarker);
                 additionalLocationMarkers.push(additionalMarker);
                 if (!shouldHideCompletedAdditionalLocation(location)) {
