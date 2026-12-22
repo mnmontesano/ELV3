@@ -15,7 +15,7 @@
     </script>
     <title>Vertical Terminal</title>
     <link rel="icon" type="image/png" href="logo.png">
-    <link rel="stylesheet" href="styles.css?v=20261216-filter-left">
+    <link rel="stylesheet" href="styles.css?v=20261222-resize-float">
     <!-- Pinned, locally hosted libraries for user-supplied document parsing. -->
     <script src="vendor/pdf-lib/pdf-lib.min.js?v=1.17.1"></script>
     
@@ -1116,6 +1116,9 @@
                                         <button type="button" id="mapLeftDetailsButton" onclick="toggleMapLeftDetails()" aria-pressed="false" title="Switch building details between a popup and the left panel">
                                             <span aria-hidden="true">◧</span> Building details on left <span id="mapLeftDetailsState">Off</span>
                                         </button>
+                                        <button type="button" id="mapFloatButton" onclick="toggleMapFloat()" aria-pressed="false" title="Drag building and location details anywhere on the map">
+                                            <span aria-hidden="true">✥</span> Float <span id="mapFloatState">Off</span>
+                                        </button>
                                     </div>
                                 </div>
                                 <button type="button" id="mapFutureYearButton" onclick="toggleMapFutureYearView()" aria-pressed="false" title="Show the map as next year, with no tests completed yet" style="background: #1a73e8; border: none; border-radius: 5px; padding: 2px 7px; cursor: pointer; color: white; font-size: 0.72em; display: flex; align-items: center; gap: 3px; white-space: nowrap;">
@@ -1786,13 +1789,13 @@
 
                         <!-- Import Schedule from Excel -->
                         <div class="mcp-section">
-                            <div class="mcp-header" onclick="toggleMcpSection('mcpScheduleImport')">
+                            <div class="mcp-header" role="button" aria-disabled="true" style="opacity: 0.6; cursor: not-allowed; padding-right: 10px;">
                                 <span class="mcp-title"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M10 9v11m4-7 3 4m0-4-3 4"/></svg><span class="mcp-label">Import Schedule from Excel</span></span>
-                                <span class="mcp-arrow" id="mcpScheduleImportArrow">›</span>
+                                <span class="mcp-disabled-label" style="font-size: 0.85em;">Disabled</span>
                             </div>
-                            <div class="mcp-body" id="mcpScheduleImport">
+                            <div class="mcp-body" id="mcpScheduleImport" hidden>
                                 <p class="mcp-desc">Copy rows from your Excel schedule sheet and paste them here to bulk-add test dates. Addresses are matched to buildings already on the map.</p>
-                                <button onclick="showScheduleImportModal()" class="mcp-btn" style="background: #27ae60; color: white; border-color: #27ae60; font-weight: 600;">📋 Paste from Excel...</button>
+                                <button disabled onclick="showScheduleImportModal()" class="mcp-btn" style="background: #27ae60; color: white; border-color: #27ae60; font-weight: 600;">📋 Paste from Excel...</button>
                             </div>
                         </div>
 
@@ -11922,7 +11925,12 @@
         let mapLeftDetails = false;
         try { mapLeftDetails = localStorage.getItem('mapLeftDetails') === 'true'; } catch {}
 
-        function syncMapLeftDetailsButton() {
+        let mapFloat = false;
+        try { mapFloat = !mapLeftDetails && localStorage.getItem('mapFloat') === 'true'; } catch {}
+
+        function syncMapDetailsButtons() {
+            document.getElementById('mapFloatButton').setAttribute('aria-pressed', String(mapFloat));
+            document.getElementById('mapFloatState').textContent = mapFloat ? 'On' : 'Off';
             document.getElementById('mapLeftDetailsButton').setAttribute('aria-pressed', String(mapLeftDetails));
             document.getElementById('mapLeftDetailsState').textContent = mapLeftDetails ? 'On' : 'Off';
         }
@@ -11942,8 +11950,8 @@
             return {
                 maxWidth: 480, minWidth: 380,
                 autoPanPaddingTopLeft: mapSearchPadding,
-                pane: mapLeftDetails ? 'locationDetailsPane' : 'popupPane',
-                autoPan: !mapLeftDetails
+                pane: mapLeftDetails ? 'locationDetailsPane' : mapFloat ? 'floatDetailsPane' : 'popupPane',
+                autoPan: !mapLeftDetails && !mapFloat
             };
         }
 
@@ -11954,7 +11962,10 @@
         }
 
         function trackMapDetailsMarker(marker) {
-            marker.on('popupopen', () => highlightMapDetailsMarker(marker, mapLeftDetails));
+            marker.on('popupopen', () => {
+                highlightMapDetailsMarker(marker, mapLeftDetails || mapFloat);
+                if (mapFloat) enableMapFloat(marker.getPopup().getElement());
+            });
             marker.on('popupclose', () => highlightMapDetailsMarker(marker, false));
         }
 
@@ -11970,11 +11981,97 @@
             }
         }
 
+        // Keep the handle outside Leaflet's replaceable, scrollable editor.
+        let mapFloatPosition = null;
+        function enableMapFloat(root) {
+            function move(x, y) {
+                mapFloatPosition = { x, y };
+                root.style.setProperty('--float-x', x + 'px');
+                root.style.setProperty('--float-y', y + 'px');
+            }
+
+            if (mapFloatPosition) move(mapFloatPosition.x, mapFloatPosition.y);
+            if (root.querySelector('.map-float-handle')) return;
+
+            const pane = root.parentElement;
+            // Both corners work so a popup against either edge can grow inward.
+            function addHandle(side) {
+                const handle = document.createElement('button');
+                handle.type = 'button';
+                handle.className = side ? 'map-float-resize map-resize-' + side : 'map-float-handle';
+                if (!side) handle.textContent = '✥  Drag to move';
+                handle.title = side
+                    ? 'Drag or use arrow keys to resize from the lower ' + side + '. Double-click to reset size.'
+                    : 'Drag or use arrow keys to move details';
+                root.prepend(handle);
+                L.DomEvent.disableClickPropagation(handle);
+
+                function startChange() {
+                    const rect = root.getBoundingClientRect();
+                    const bounds = pane.getBoundingClientRect();
+                    const x = rect.left - bounds.left;
+                    const y = rect.top - bounds.top;
+                    return (dx, dy) => {
+                        if (!side) return move(x + dx, y + dy);
+                        const left = side === 'left';
+                        const width = Math.min(left ? x + rect.width : bounds.width - x,
+                            Math.max(300, rect.width + (left ? -dx : dx)));
+                        const height = Math.min(bounds.height - y, Math.max(150, rect.height + dy));
+                        move(left ? x + rect.width - width : x, y);
+                        // Share the chosen size across markers on this map.
+                        pane.style.setProperty('--float-width', width + 'px');
+                        pane.style.setProperty('--float-height', height + 'px');
+                    };
+                }
+
+                let drag;
+                handle.onpointerdown = event => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    event.stopPropagation();
+                    const change = startChange();
+                    const { clientX, clientY } = event;
+                    drag = e => change(e.clientX - clientX, e.clientY - clientY);
+                    handle.setPointerCapture(event.pointerId);
+                };
+                handle.onpointermove = event => {
+                    if (drag && handle.hasPointerCapture(event.pointerId)) drag(event);
+                };
+                handle.onlostpointercapture = () => { drag = null; };
+                handle.onkeydown = event => {
+                    const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+                    const step = steps[event.key];
+                    if (!step) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    startChange()(step[0] * 12, step[1] * 12);
+                };
+                if (side) handle.ondblclick = () => {
+                    pane.style.removeProperty('--float-width');
+                    pane.style.removeProperty('--float-height');
+                };
+            }
+            addHandle('left');
+            addHandle('right');
+            addHandle();
+        }
+
         function toggleMapLeftDetails() {
+            setMapDetailsMode(!mapLeftDetails, false);
+        }
+
+        function toggleMapFloat() {
+            setMapDetailsMode(false, !mapFloat);
+        }
+
+        function setMapDetailsMode(left, floating) {
             closeMapViewMenu();
-            mapLeftDetails = !mapLeftDetails;
-            try { localStorage.setItem('mapLeftDetails', String(mapLeftDetails)); } catch {}
-            syncMapLeftDetailsButton();
+            mapLeftDetails = left;
+            mapFloat = floating;
+            try {
+                localStorage.setItem('mapLeftDetails', String(left));
+                localStorage.setItem('mapFloat', String(floating));
+            } catch {}
+            syncMapDetailsButtons();
             if (!buildingMap) return;
             const options = mapLocationPopupOptions();
             for (const marker of [...mapMarkers, ...additionalLocationMarkers]) {
@@ -11982,11 +12079,13 @@
                 if (!popup) continue;
                 Object.assign(popup.options, options);
                 if (!popup.isOpen()) continue;
-                highlightMapDetailsMarker(marker, mapLeftDetails);
+                highlightMapDetailsMarker(marker, mapLeftDetails || mapFloat);
                 // Move the existing editor intact. Reopening would rebuild it from the marker HTML.
                 const root = popup.getElement();
                 buildingMap.getPane(options.pane).appendChild(root);
-                if (mapLeftDetails) {
+                if (mapFloat) {
+                    enableMapFloat(root);
+                } else if (mapLeftDetails) {
                     revealMapLocationBesidePanel(popup);
                 } else {
                     root.querySelector('.leaflet-popup-content').style.width = options.maxWidth + 'px';
@@ -11998,7 +12097,7 @@
         }
 
         function toggleMapViewMenu(event) {
-            syncMapLeftDetailsButton();
+            syncMapDetailsButtons();
             toggleMapHeaderMenu(event, 'mapViewMenuButton', 'mapViewMenuPanel');
         }
 
@@ -25543,7 +25642,7 @@
         function keepMapPopupInViewOnPhone(popup) {
             if (!buildingMap || !popup || !isMapCompactPopupLayout()) return;
             setTimeout(() => {
-                if (mapLeftDetails || !buildingMap || typeof popup.isOpen !== 'function' || !popup.isOpen()) return;
+                if (mapLeftDetails || mapFloat || !buildingMap || typeof popup.isOpen !== 'function' || !popup.isOpen()) return;
                 fitMapPopupToVisibleMap(popup);
                 const popupEl = popup.getElement();
                 const mapEl = buildingMap.getContainer();
@@ -33707,6 +33806,7 @@
                 const id = section.querySelector('.mcp-body').id;
                 const header = section.querySelector('.mcp-header');
                 const label = header.querySelector('.mcp-label').textContent;
+                if (header.getAttribute('aria-disabled') === 'true') continue;
                 const pin = createPin(id);
                 header.appendChild(pin);
                 originals.set(id, { section, header, label, pin });
@@ -37586,6 +37686,7 @@
             buildingMap = L.map(mapContainer).setView([40.7128, -74.0060], 11);
             // Outside the moving map pane so details stay fixed during pan and zoom.
             buildingMap.createPane('locationDetailsPane', mapContainer).classList.add('map-location-details');
+            buildingMap.createPane('floatDetailsPane', mapContainer).classList.add('map-float-details');
             buildingMap.on('layeradd layerremove', scheduleMapFilterResultCount);
             buildingMap.on('layeradd', scheduleMapLiveTableRefresh);
             buildingMap.on('layerremove', scheduleMapLiveTableRefresh);
