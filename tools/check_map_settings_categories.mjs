@@ -21,7 +21,7 @@ assert.ok(matches('Scheduling Scheduled Test Dates', ['test']));
 assert.ok(!matches('Scheduling Testing Deadlines', ['test', 'dates']));
 assert.ok(matches('Quick Access Favorites', []));
 
-const titles = [...html.matchAll(/<span class="mcp-title">(.+?)<\/span>\s*<span class="(?:mcp-arrow|mcp-disabled-label)"/g)];
+const titles = [...html.matchAll(/<span class="mcp-title">(.+?)<\/span>\s*<span class="mcp-arrow"/g)];
 assert.match(html, /id = 'mapSettingsUncategorizeButton'/);
 assert.match(html, /textContent = categorized \? 'Uncategorize' : 'Categorize'/);
 assert.match(html, /mapSettingsCategorized/);
@@ -33,7 +33,4 @@ for (const [, title] of titles) {
     if (title.includes('Count"')) assert.match(title, /class="mcp-count" data-tone="(urgent|pending|info|complete)"/);
 }
 
-const scheduleImport = html.slice(html.indexOf('<!-- Import Schedule from Excel -->'), html.indexOf('<!-- Find devices missing'));
-assert.match(scheduleImport, /class="mcp-header"[^>]*aria-disabled="true"/);
-assert.doesNotMatch(scheduleImport, /toggleMcpSection/);
-assert.match(scheduleImport, /<button disabled onclick="showScheduleImportModal/);
+assert.doesNotMatch(html, /mcpScheduleImport|class="mcp-label">Import Schedule from Excel/);
