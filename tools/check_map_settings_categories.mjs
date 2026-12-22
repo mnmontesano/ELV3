@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 const groups = vm.runInNewContext(html.match(/const MAP_SETTINGS_CATEGORIES = (\[[\s\S]*?\]);/)[1]);
 const sections = [...html.matchAll(/class="mcp-body" id="([^"]+)"/g)].map(match => match[1]);
 const grouped = Array.from(groups).flatMap(group => group[3]);
@@ -21,9 +22,14 @@ assert.ok(!matches('Scheduling Testing Deadlines', ['test', 'dates']));
 assert.ok(matches('Quick Access Favorites', []));
 
 const titles = [...html.matchAll(/<span class="mcp-title">(.+?)<\/span>\s*<span class="(?:mcp-arrow|mcp-disabled-label)"/g)];
+assert.match(html, /id = 'mapSettingsUncategorizeButton'/);
+assert.match(html, /textContent = categorized \? 'Uncategorize' : 'Categorize'/);
+assert.match(html, /mapSettingsCategorized/);
+assert.match(css, /#mapControlsPanelBody:not\(\.mcp-detail-mode\) \.mcp-categories\.mcp-uncategorized \.mcp-category-items \{\s*display: block;/);
+
 assert.equal(titles.length, sections.length);
 for (const [, title] of titles) {
-    assert.match(title, /<svg aria-hidden="true".*<\/svg><span class="mcp-label">/);
+    assert.match(title, /<span class="mcp-emoji" aria-hidden="true">[^<]+<\/span><span class="mcp-label">/);
     if (title.includes('Count"')) assert.match(title, /class="mcp-count" data-tone="(urgent|pending|info|complete)"/);
 }
 
