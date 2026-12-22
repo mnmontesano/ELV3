@@ -11982,6 +11982,31 @@
             }
         }
 
+        // Keep the preferred dimensions even when CSS fits them to a smaller map.
+        let mapFloatSize = null;
+        try {
+            const size = JSON.parse(localStorage.getItem('mapFloatSize'));
+            if (Number.isFinite(size?.width) && size.width > 0 &&
+                Number.isFinite(size.height) && size.height > 0) mapFloatSize = size;
+        } catch {}
+
+        function applyMapFloatSize(pane) {
+            if (mapFloatSize) {
+                pane.style.setProperty('--float-width', mapFloatSize.width + 'px');
+                pane.style.setProperty('--float-height', mapFloatSize.height + 'px');
+            } else {
+                pane.style.removeProperty('--float-width');
+                pane.style.removeProperty('--float-height');
+            }
+        }
+
+        function saveMapFloatSize() {
+            try {
+                if (mapFloatSize) localStorage.setItem('mapFloatSize', JSON.stringify(mapFloatSize));
+                else localStorage.removeItem('mapFloatSize');
+            } catch {}
+        }
+
         // Keep the handle outside Leaflet's replaceable, scrollable editor.
         let mapFloatPosition = null;
         function enableMapFloat(root) {
@@ -12019,9 +12044,8 @@
                             Math.max(300, rect.width + (left ? -dx : dx)));
                         const height = Math.min(bounds.height - y, Math.max(150, rect.height + dy));
                         move(left ? x + rect.width - width : x, y);
-                        // Share the chosen size across markers on this map.
-                        pane.style.setProperty('--float-width', width + 'px');
-                        pane.style.setProperty('--float-height', height + 'px');
+                        mapFloatSize = { width, height };
+                        applyMapFloatSize(pane);
                     };
                 }
 
@@ -12037,7 +12061,10 @@
                 handle.onpointermove = event => {
                     if (drag && handle.hasPointerCapture(event.pointerId)) drag(event);
                 };
-                handle.onlostpointercapture = () => { drag = null; };
+                handle.onlostpointercapture = () => {
+                    if (side && drag) saveMapFloatSize();
+                    drag = null;
+                };
                 handle.onkeydown = event => {
                     const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
                     const step = steps[event.key];
@@ -12045,10 +12072,12 @@
                     event.preventDefault();
                     event.stopPropagation();
                     startChange()(step[0] * 12, step[1] * 12);
+                    if (side) saveMapFloatSize();
                 };
                 if (side) handle.ondblclick = () => {
-                    pane.style.removeProperty('--float-width');
-                    pane.style.removeProperty('--float-height');
+                    mapFloatSize = null;
+                    applyMapFloatSize(pane);
+                    saveMapFloatSize();
                 };
             }
             addHandle('left');
@@ -37866,7 +37895,9 @@
             buildingMap = L.map(mapContainer).setView([40.7128, -74.0060], 11);
             // Outside the moving map pane so details stay fixed during pan and zoom.
             buildingMap.createPane('locationDetailsPane', mapContainer).classList.add('map-location-details');
-            buildingMap.createPane('floatDetailsPane', mapContainer).classList.add('map-float-details');
+            const floatPane = buildingMap.createPane('floatDetailsPane', mapContainer);
+            floatPane.classList.add('map-float-details');
+            applyMapFloatSize(floatPane);
             buildingMap.on('layeradd layerremove', scheduleMapFilterResultCount);
             buildingMap.on('layeradd', scheduleMapLiveTableRefresh);
             buildingMap.on('layerremove', scheduleMapLiveTableRefresh);

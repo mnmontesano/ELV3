@@ -48,7 +48,7 @@ const context = {
         hasPointerCapture(id) { return this.pointer === id; }
     }) },
     L: { DomEvent: { disableClickPropagation() {} } },
-    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     mapMarkers: [marker],
     additionalLocationMarkers: [{ getPopup: () => other }],
     buildingMap: {
@@ -105,10 +105,24 @@ right.onpointerdown({
 right.onpointermove({ pointerId: 2, clientX: 1200, clientY: 1000 });
 assert.equal(size['--float-width'], '730px');
 assert.equal(size['--float-height'], '490px');
+function reopenedSize() {
+    const session = { localStorage: context.localStorage };
+    vm.runInNewContext(source, session);
+    const style = { setProperty: size.setProperty, removeProperty: size.removeProperty };
+    session.applyMapFloatSize({ style });
+    return [style['--float-width'], style['--float-height']];
+}
+right.onlostpointercapture();
+assert.deepEqual(reopenedSize(), ['730px', '490px']);
 left.onkeydown({ key: 'ArrowLeft', preventDefault() {}, stopPropagation() {} });
 assert.equal(root.style['--float-x'], '58px');
 assert.equal(size['--float-width'], '402px');
+assert.deepEqual(reopenedSize(), ['402px', '300px']);
 left.ondblclick();
+assert.equal(storage.has('mapFloatSize'), false);
+assert.deepEqual(reopenedSize(), [undefined, undefined]);
+storage.set('mapFloatSize', 'invalid');
+assert.deepEqual(reopenedSize(), [undefined, undefined]);
 assert.equal(size['--float-width'], undefined);
 assert.equal(size['--float-height'], undefined);
 context.toggleMapLeftDetails();
