@@ -4857,7 +4857,7 @@
                     const [violations, deviceInfo, permitResult] = await Promise.all([
                         fetchViolations(deviceNumber),
                         fetchDeviceInfo(deviceNumber),
-                        fetchPermitInfo(deviceNumber, device)
+                        fetchPermitInfoForDevices([device]).then(results => results[0])
                     ]);
                     const violationDataUnavailable = violations.lookupFailed === true;
                     const activeViolations = violationDataUnavailable ? [] : violations.filter(v =>
@@ -5180,6 +5180,7 @@
                             })()}
                             
                             ${deviceSpecsHTML}
+                            ${renderPermitDisclosure(device.device_number || deviceNumber, permitData)}
                             
                             <!-- More Info (always shown) -->
                             <div style="margin-top: 15px; border-top: 1px solid var(--input-border); padding-top: 15px;">
@@ -8203,21 +8204,7 @@
                                                      padding: 8px; background: var(--panel-bg); border-radius: 4px; font-size: 1em;">
                                                 </div>
                                             </div>
-                                            ${hasPermits ? `
-                                                <div style="margin-top: 10px;">
-                                                    <button onclick="togglePermitInfo('${device.device_number}')" 
-                                                        id="permitsBtn_${device.device_number}"
-                                                        style="width: 100%; padding: 5px; background: var(--panel-bg); color: var(--text-color); 
-                                                               border: 1px solid var(--input-border); border-radius: 4px; cursor: pointer; 
-                                                               font-size: 0.9em; display: flex; justify-content: space-between; align-items: center;">
-                                                        <span>Show Permit Information</span>
-                                                        <span class="arrow">▼</span>
-                                                    </button>
-                                                    <div id="permits_${device.device_number}" style="display: none; margin-top: 8px; 
-                                                         padding: 8px; background: var(--panel-bg); border-radius: 4px; font-size: 0.9em;">
-                                                    </div>
-                                                </div>
-                                            ` : ''}
+                                            ${renderPermitDisclosure(device.device_number, permitData)}
                                             ${allDatesAreSame ? `
                                                 <div style="margin-top: 10px;">
                                                     <button onclick="toggleImportantDropdown('bin_${device.device_number}')"
@@ -8960,21 +8947,7 @@
                                                      padding: 8px; background: var(--panel-bg); border-radius: 4px; font-size: 1em;">
                                 </div>
                             </div>
-                                            ${hasPermits ? `
-                                                <div style="margin-top: 10px;">
-                                                    <button onclick="togglePermitInfo('${device.device_number}')" 
-                                                        id="permitsBtn_${device.device_number}"
-                                                        style="width: 100%; padding: 5px; background: var(--panel-bg); color: var(--text-color); 
-                                                               border: 1px solid var(--input-border); border-radius: 4px; cursor: pointer; 
-                                                               font-size: 0.9em; display: flex; justify-content: space-between; align-items: center;">
-                                                        <span>Show Permit Information</span>
-                                                        <span class="arrow">▼</span>
-                                                    </button>
-                                                    <div id="permits_${device.device_number}" style="display: none; margin-top: 8px; 
-                                                         padding: 8px; background: var(--panel-bg); border-radius: 4px; font-size: 0.9em;">
-                                                    </div>
-                                                </div>
-                                            ` : ''}
+                                            ${renderPermitDisclosure(device.device_number, permitData)}
                                             ${allDatesAreSame ? `
                                                 <div style="margin-top: 10px;">
                                                     <button onclick="toggleImportantDropdown('bin_${device.device_number}')"
@@ -44511,130 +44484,103 @@
             }
         }
         
-        // Add this function to toggle permit information display for a device
-        async function togglePermitInfo(deviceNumber) {
-            const permitElement = document.getElementById(`permits_${deviceNumber}`);
-            const button = document.getElementById(`permitsBtn_${deviceNumber}`);
-            const arrow = button.querySelector('.arrow');
-            const buttonText = button.querySelector('span:first-child');
+
+        // Both DOB search views use the same already-fetched permit cards and disclosure.
+        function renderPermitDisclosure(deviceNumber, result) {
+            if (!result?.success || !Array.isArray(result.permits) || !result.permits.length) return '';
+            return `
+                <div style="margin-top: 10px;">
+                    <button type="button" onclick="togglePermitInfo(this)" aria-expanded="false"
+                        style="width: 100%; padding: 5px; background: var(--panel-bg); color: var(--text-color);
+                               border: 1px solid var(--input-border); border-radius: 4px; cursor: pointer;
+                               font-size: 0.9em; display: flex; justify-content: space-between; align-items: center;">
+                        <span>Show Permit Information</span>
+                        <span class="arrow" aria-hidden="true">▼</span>
+                    </button>
+                    <div style="display: none; margin-top: 8px; padding: 8px; background: var(--panel-bg); border-radius: 4px; font-size: 0.9em;">
+                        ${renderDobPermitInformation(deviceNumber, result)}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderDobPermitInformation(deviceNumber, result) {
+            // Sort device-specific filings first, and then by filing date, newest first.
+            const dateValue = value => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : -Infinity;
+            const formatPermitDate = (value, fallback) => dateValue(value) === -Infinity ? fallback : new Date(value).toLocaleDateString();
+            const permits = result.permits.slice().sort((a, b) => {
+                const specificity = Number(Boolean(b.device_specific)) - Number(Boolean(a.device_specific));
+                return specificity || dateValue(b.issuance_date) - dateValue(a.issuance_date);
+            });
+            const recentPermits = permits.slice(0, 5);
+            let html = `
+                <div style="margin-bottom: 5px; color: var(--header-color);">
+                    <strong>Permit Information for Device #${escapeMapSuggestionHtml(deviceNumber)} (${permits.length} total):</strong>
+                                        </div>
+                <div style="max-height: 300px; overflow-y: auto; padding-right: 5px;">
+            `;
             
-            if (permitElement.style.display === 'none') {
-                permitElement.style.display = 'block';
-                arrow.textContent = '▲';
-                if (buttonText) {
-                    buttonText.textContent = 'Hide Permit Information';
-                }
+            recentPermits.forEach(permit => {
+                const filingDate = formatPermitDate(permit.issuance_date, 'Unknown');
+                const glExpirationDate = formatPermitDate(permit.general_liability_expiration_date, 'N/A');
+                const workersCompExpirationDate = formatPermitDate(permit.workers_compensation_expiration_date, 'N/A');
                 
-                // Check if permit info is already loaded
-                if (permitElement.getAttribute('data-loaded') !== 'true') {
-                    permitElement.innerHTML = '<span style="color: var(--text-color);">Loading permit information...</span>';
-                    
-                    const result = await fetchPermitInfo(deviceNumber);
-                    
-                    if (result.success && result.permits.length > 0) {
-                        // Sort permits by device-specific first, then by issue date (newest first)
-                        const permits = result.permits.filter(permit => permit.issuance_date);
-                        permits.sort((a, b) => {
-                            // First prioritize device-specific permits
-                            if (a.device_specific && !b.device_specific) return -1;
-                            if (!a.device_specific && b.device_specific) return 1;
-                            
-                            // Then sort by date (newest first)
-                            return new Date(b.issuance_date) - new Date(a.issuance_date);
-                        });
-                        
-                        // Get the most recent permits (up to 5)
-                        const recentPermits = permits.slice(0, 5);
-                        
-                        let html = `
-                            <div style="margin-bottom: 5px; color: var(--header-color);">
-                                <strong>Permit Information for Device #${escapeMapSuggestionHtml(deviceNumber)} (${permits.length} total):</strong>
-                                                    </div>
-                            <div style="max-height: 300px; overflow-y: auto; padding-right: 5px;">
-                        `;
-                        
-                        recentPermits.forEach(permit => {
-                            const filingDate = permit.issuance_date ? new Date(permit.issuance_date).toLocaleDateString() : 'Unknown';
-                            const glExpirationDate = permit.general_liability_expiration_date ? new Date(permit.general_liability_expiration_date).toLocaleDateString() : 'N/A';
-                            const workersCompExpirationDate = permit.workers_compensation_expiration_date ? new Date(permit.workers_compensation_expiration_date).toLocaleDateString() : 'N/A';
-                            
-                            // Add a special highlight for device-specific permits
-                            const isDeviceSpecific = permit.device_specific || 
-                                (permit.description && (
-                                    permit.description.includes(deviceNumber) || 
-                                    permit.description.includes(result.deviceNumber)
-                                ));
-                            
-                            html += `
-                                <div style="margin-bottom: 12px; padding: 8px; background: ${isDeviceSpecific ? 'rgba(74, 158, 255, 0.1)' : 'var(--input-bg)'}; 
-                                     border-radius: 4px; border: 1px solid ${isDeviceSpecific ? '#4a9eff' : 'var(--input-border)'};">
-                                    ${isDeviceSpecific ? 
-                                        `<div style="margin-bottom: 8px; padding: 4px; background: #4a9eff; color: white; border-radius: 3px; font-size: 0.85em; display: inline-block;">
-                                            Device-Specific Filing
-                                        </div>` : ''
-                                    }
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Job/Filing #:</strong> ${escapeMapSuggestionHtml(permit.job_filing_number || permit.permit_number || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Applicant:</strong> ${escapeMapSuggestionHtml(permit.permittee_s_name || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Date:</strong> ${filingDate}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">General Liability Expiration:</strong> ${glExpirationDate}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Workers' Compensation Expiration:</strong> ${workersCompExpirationDate}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Address:</strong> ${escapeMapSuggestionHtml(permit.house_number || '')} ${escapeMapSuggestionHtml(permit.street_name || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Type:</strong> ${escapeMapSuggestionHtml(permit.application_type || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Device Type:</strong> ${escapeMapSuggestionHtml(permit.work_type || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Status:</strong> ${escapeMapSuggestionHtml(permit.filing_status || 'N/A')}</div>
-                                    <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Job/Filing Number:</strong> ${escapeMapSuggestionHtml(permit.job_filing_number || 'N/A')}</div>
-                                    ${permit.business_name ? `<div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Business Name:</strong> ${escapeMapSuggestionHtml(permit.business_name)}</div>` : ''}
-                                    ${permit.description ? 
-                                        `<div style="margin-top: 8px;">
-                                            <strong style="color: var(--header-color);">Description:</strong> 
-                                            <div style="margin-top: 4px; padding: 8px; background: var(--panel-bg); border-radius: 4px; white-space: pre-wrap; font-size: 0.9em; text-align: left;">${escapeMapSuggestionHtml(permit.description.trim())}</div>
-                                        </div>` : ''
-                                    }
-                                </div>
-                            `;
-                        });
-                        
-                        html += `</div>`;
-                        permitElement.innerHTML = html;
-                        permitElement.setAttribute('data-loaded', 'true');
-                    } else {
-                        // Try to provide more helpful information when no permits are found
-                        let message = '';
-                        
-                        if (result.success) {
-                            message = `
-                                <div style="text-align: center; color: var(--text-color); padding: 10px;">
-                                    <p>No permits found for device #${escapeMapSuggestionHtml(deviceNumber)} in the NYC DOB database.</p>
-                                    <p style="margin-top: 10px; font-size: 0.9em;">This could be because:</p>
-                                    <ul style="text-align: left; margin-top: 5px; font-size: 0.9em;">
-                                        <li>The permit may be filed under a different BIN</li>
-                                        <li>The permit may be older and not included in the digital records</li>
-                                        <li>The device may not require a specific permit</li>
-                                        <li>The permit may not specifically mention this device number</li>
-                                    </ul>
-                                    <p style="margin-top: 10px; font-size: 0.9em;">You can try searching directly on the <a href="https://a810-dobnow.nyc.gov/publish/Index.html#!/" target="_blank" rel="noopener noreferrer" style="color: #4a9eff;">DOB NOW portal</a> using the BIN number: ${escapeMapSuggestionHtml(result.device?.bin || 'N/A')}</p>
-                                </div>
-                            `;
-                        } else {
-                            message = `
-                                <div style="text-align: center; color: var(--text-color); padding: 10px;">
-                                    <p>${escapeMapSuggestionHtml(result.message || 'Error fetching permit information')}</p>
-                                    <p style="margin-top: 10px; font-size: 0.9em;">Please try again later or check the device information.</p>
-                                </div>
-                            `;
+                // Add a special highlight for device-specific permits
+                const isDeviceSpecific = permit.device_specific || 
+                    (permit.description && (
+                        permit.description.includes(deviceNumber) || 
+                        permit.description.includes(result.deviceNumber)
+                    ));
+                
+                html += `
+                    <div style="margin-bottom: 12px; padding: 8px; background: ${isDeviceSpecific ? 'rgba(74, 158, 255, 0.1)' : 'var(--input-bg)'}; 
+                         border-radius: 4px; border: 1px solid ${isDeviceSpecific ? '#4a9eff' : 'var(--input-border)'};">
+                        ${isDeviceSpecific ? 
+                            `<div style="margin-bottom: 8px; padding: 4px; background: #4a9eff; color: white; border-radius: 3px; font-size: 0.85em; display: inline-block;">
+                                Device-Specific Filing
+                            </div>` : ''
                         }
-                        
-                        permitElement.innerHTML = message;
-                        permitElement.setAttribute('data-loaded', 'true');
-                    }
-                }
-            } else {
-                permitElement.style.display = 'none';
-                arrow.textContent = '▼';
-                if (buttonText) {
-                    buttonText.textContent = 'Show Permit Information';
-                }
-            }
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Job/Filing #:</strong> ${escapeMapSuggestionHtml(permit.job_filing_number || permit.permit_number || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Applicant:</strong> ${escapeMapSuggestionHtml(permit.permittee_s_name || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Date:</strong> ${filingDate}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">General Liability Expiration:</strong> ${glExpirationDate}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Workers' Compensation Expiration:</strong> ${workersCompExpirationDate}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Address:</strong> ${escapeMapSuggestionHtml(permit.house_number || '')} ${escapeMapSuggestionHtml(permit.street_name || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Type:</strong> ${escapeMapSuggestionHtml(permit.application_type || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Device Type:</strong> ${escapeMapSuggestionHtml(permit.work_type || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Filing Status:</strong> ${escapeMapSuggestionHtml(permit.filing_status || 'N/A')}</div>
+                        <div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Job/Filing Number:</strong> ${escapeMapSuggestionHtml(permit.job_filing_number || 'N/A')}</div>
+                        ${permit.business_name ? `<div style="margin-bottom: 5px;"><strong style="color: var(--header-color);">Business Name:</strong> ${escapeMapSuggestionHtml(permit.business_name)}</div>` : ''}
+                        ${permit.description ? 
+                            `<div style="margin-top: 8px;">
+                                <strong style="color: var(--header-color);">Description:</strong> 
+                                <div style="margin-top: 4px; padding: 8px; background: var(--panel-bg); border-radius: 4px; white-space: pre-wrap; font-size: 0.9em; text-align: left;">${escapeMapSuggestionHtml(permit.description.trim())}</div>
+                            </div>` : ''
+                        }
+                    </div>
+                `;
+            });
+            
+            html += `</div>`;
+
+            html += `
+                <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--input-border);">
+                    <a href="https://a810-dobnow.nyc.gov/publish/Index.html#!/" target="_blank" rel="noopener noreferrer"
+                       style="color: #4a9eff; font-weight: 600;">Open DOB NOW to print the permit</a>
+                    <div style="margin-top: 5px; font-size: 0.9em;">Search by address, open the matching job in BUILD: Job Filings, then select Work Permit and Print Permit (if issued).</div>
+                </div>
+            `;
+            return html;
+        }
+
+        function togglePermitInfo(button) {
+            const permitElement = button.nextElementSibling;
+            if (!permitElement) return;
+            const opening = permitElement.style.display === 'none';
+            permitElement.style.display = opening ? 'block' : 'none';
+            button.setAttribute('aria-expanded', String(opening));
+            button.querySelector('.arrow').textContent = opening ? '▲' : '▼';
+            button.querySelector('span:first-child').textContent = opening ? 'Hide Permit Information' : 'Show Permit Information';
         }
 
         // Add this new function to fetch detailed device information from the API
