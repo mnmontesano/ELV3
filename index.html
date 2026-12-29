@@ -11608,7 +11608,7 @@ function partitionInspectionYear(view, current) {
         view.notes = {...view.notes,...view.notesByYear[current]};
         delete view.notesByYear[current];
         view.notesYear = current;
-        view.inProcess = {};
+        // In Process and On Hold are ongoing building statuses.
         view.inspectionYear = current;
     }
     function olderYear(y) {
@@ -11664,7 +11664,23 @@ function partitionInspectionYear(view, current) {
     return rolling;
 }
 
-function inspectionArchiveRows(snapshot, year) {
+function isReviewedTestDate(date,year) {
+    return typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        mapScheduleDateYear(date)===year && formatLocalDateInputValue(parseMapInspectionDate(date))===date;
+}
+
+function recordInspectionReview(year,key,performed) {
+    const snapshot = mapInspectionHistory[year];
+    if (!snapshot || year>=mapInspectionYear) throw Error('Select an archived inspection year.');
+    if (performed===null) {
+        delete snapshot.manualReviews?.[key];
+        return;
+    }
+    if (!isReviewedTestDate(performed,year)) throw Error('Enter the actual test date in '+year+'.');
+    (snapshot.manualReviews ||= {})[key] = {performed,confirmedAt:Date.now()};
+}
+
+function inspectionArchiveRows(snapshot, year, latestGroups={}) {
     const groups = {...snapshot.lastBulkSearchResults.binGroups};
     for (const location of snapshot.additionalLocations) {
         const key = getAdditionalLocationCompletionKey(location);
@@ -11687,10 +11703,33 @@ function inspectionArchiveRows(snapshot, year) {
             .filter(d=>mapScheduleDateYear(d)===year).map(d=>lane.toUpperCase()+' '+d));
         const results = [];
         const progress = {};
-        const missing = [], awaiting = [];
+        const missing = [], awaiting = [], confirmed = [], reviews = [];
+        const manual = mark && !/^DOB/i.test(mark.source || '');
+        function offerReview(deviceId,label,scope) {
+            const key = [bin,deviceId,label].join('::');
+            const title = deviceId+' · '+label;
+            const candidates = (scope==='PVI' ? dates.pvi : scope==='Category' ? dates.category : [])
+                .filter(d=>mapScheduleDateYear(d)===year);
+            const saved = snapshot.manualReviews?.[key]?.performed;
+            const performed = isReviewedTestDate(saved,year) ? saved : '';
+            if (performed) confirmed.push(title+' · '+performed);
+            else awaiting.push(title);
+            reviews.push({key,title,performed,suggested:candidates.length===1 ? candidates[0] : ''});
+        }
+        const latest = new Map((latestGroups[bin]?.devices || []).map(d=>[d.device_number,d]));
         for (const device of group.devices || []) {
             if (!mapDobDeviceIsActiveForCompletion(device)) continue;
             const info = getMapDeviceReportTestInfo(device,year,bin,snapshot);
+            const newer = latest.get(device.device_number);
+            if (newer) {
+                for (const [field,flag,dateKey] of [['periodic_latest_inspection','hasPVI','pviDate'],['cat1_latest_report_filed','hasCat1','cat1Date'],['cat5_latest_report_filed','hasCat5','cat5Date']]) {
+                    const observed = parseMapInspectionDate(newer[field]);
+                    if (!info[flag] && observed?.getFullYear()===year) {
+                        info[flag]=true;
+                        info[dateKey]=observed;
+                    }
+                }
+            }
             const deviceId = device.device_number || 'Device';
             for (const [label,scope,required,done,date,bypass] of [
                 ['PVI','PVI',info.requiresPVI,info.hasPVI,info.pviDate,info.pviBypassed],
@@ -11706,10 +11745,14 @@ function inspectionArchiveRows(snapshot, year) {
                 if (done) results.push(labelText+' '+formatLocalDateInputValue(date));
                 else if (bypass) results.push(labelText+' bypassed');
                 else if (required) {
-                    const marked = covered(scope);
-                    (marked ? awaiting : missing).push(labelText);
+                    if (manual && covered(scope)) offerReview(deviceId,label,scope);
+                    else missing.push(labelText);
                 }
             }
+        }
+        if (manual && !group.devices?.length) {
+            if (type==='Legacy') offerReview('Building','Unspecified test','Legacy');
+            else for (const scope of ['PVI','Category']) if (covered(scope)) offerReview('Building',scope,scope);
         }
         if (mark) {
             const shown = type!=='Full' ? type : !covered('PVI') ? 'Category' : !covered('Category') ? 'PVI' : type;
@@ -11717,7 +11760,7 @@ function inspectionArchiveRows(snapshot, year) {
         }
         if (snapshot.inProcess?.[bin]) results.push('In Process');
         if (snapshot.hold?.[bin]) results.push('On Hold');
-        rows.push({name:(group.address || group.label || mark?.address || '')+' · '+bin,results,missing,awaiting,appointments,progress,note:snapshot.notes?.[bin] || ''});
+        rows.push({name:(group.address || group.label || mark?.address || '')+' · '+bin,results,missing,awaiting,confirmed,reviews,appointments,progress,note:snapshot.notes?.[bin] || ''});
     }
     return rows;
 }
@@ -11738,10 +11781,12 @@ function showInspectionYears(mode='history', selectedYear) {
           <select aria-label="Inspection report" data-mode>
             <option value="history">Year history</option>
             <option value="missing">Outstanding inspections</option>
-            <option value="awaiting">Awaiting DOB confirmation</option>
+            <option value="awaiting">Manual tests to review</option>
+            <option value="confirmed">Confirmed by reviewer</option>
           </select>
           <input type="search" placeholder="Address, BIN or device" aria-label="Search history" style="min-width:0;flex:1">
         </div>
+        <p data-review role="status"></p>
         <p data-count role="status"></p>
         <section style="max-height:48dvh;overflow:auto" data-list></section>
         <button type="button" data-more>Show more</button>`;
@@ -11752,8 +11797,8 @@ function showInspectionYears(mode='history', selectedYear) {
     const rolling = mode==='rollover';
     el('strong').textContent = rolling ? 'Annual rollover · '+mapInspectionYear : 'Inspection years';
     el('[data-intro]').textContent = rolling ?
-        'Annual progress has reset. Prior results and appointments are archived. Building notes, permanent bypasses, future appointments and open filings carry forward. Save the MAP file to keep this rollover.' :
-        'Read-only report. Your active map and scheduling year stay unchanged.';
+        'Annual progress has reset. Prior results and appointments are archived. In Process and On Hold statuses, building notes, permanent bypasses, future appointments and open filings carry forward. Save the MAP file to keep this rollover.' :
+        'Historical results stay unchanged. Reviews are saved separately in this MAP file.';
     for (const key of [String(mapInspectionYear),...archived])
         years.add(new Option(key+(Number(key)===mapInspectionYear?' · active':' · archived'),key));
     years.value = String(selectedYear || archived[0] || mapInspectionYear);
@@ -11761,9 +11806,9 @@ function showInspectionYears(mode='history', selectedYear) {
     let rows=[],limit=75;
     function render() {
         const q=search.value.toLowerCase().trim();
-        const filtered=rows.filter(row=>(report.value==='history'||row[report.value].length) &&
+        const filtered=rows.filter(row=>(report.value==='history'||row[report.value].length||(report.value==='missing' && row.awaiting.length)) &&
             (!q || JSON.stringify(row).toLowerCase().includes(q)));
-        el('[data-count]').textContent = filtered.length+' of '+rows.length+' locations · '+rows.filter(r=>r.missing.length).length+' outstanding · '+rows.filter(r=>r.awaiting.length).length+' awaiting DOB';
+        el('[data-count]').textContent = filtered.length+' of '+rows.length+' locations · '+rows.filter(r=>r.missing.length).length+' outstanding · '+rows.filter(r=>r.awaiting.length).length+' to review · '+rows.filter(r=>r.confirmed.length).length+' reviewer confirmed';
         const progress = ['PVI','CAT 1','CAT 5'].map(label=>{
             let done=0,total=0;
             for (const row of rows) {
@@ -11781,11 +11826,40 @@ function showInspectionYears(mode='history', selectedYear) {
             const title=document.createElement('b');
             title.textContent=row.name;
             item.append(title);
-            for (const [label,values] of [['Outstanding',row.missing],['Awaiting DOB',row.awaiting],['Recorded',row.results],['Appointments',row.appointments],['Note',[row.note].filter(Boolean)]]) {
+            for (const [label,values] of [['Outstanding',row.missing],['Manual · awaiting review',row.awaiting],['Reviewer confirmed · DOB pending',row.confirmed],['Recorded',row.results],['Appointments',row.appointments],['Note',[row.note].filter(Boolean)]]) {
                 if (!values.length) continue;
                 const line=document.createElement('div');
                 line.textContent=label+' · '+values.join(' / ');
                 item.append(line);
+            }
+            const year=Number(years.value);
+            if (mapInspectionHistory[year] && report.value!=='history') for (const review of row.reviews) {
+                if (report.value==='confirmed' ? !review.performed : review.performed) continue;
+                const field=document.createElement('div');
+                field.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0';
+                field.append(review.title);
+                const date=document.createElement('input');
+                if (!review.performed) {
+                    date.type='date';
+                    date.min=year+'-01-01';
+                    date.max=year+'-12-31';
+                    date.required=true;
+                    date.value=review.suggested;
+                    date.setAttribute('aria-label','Actual test date for '+review.title);
+                    field.append(date);
+                }
+                const action=document.createElement('button');
+                action.type='button';
+                action.textContent=review.performed?'Undo confirmation':'Confirm completed on time';
+                action.onclick=()=>{
+                    if (!review.performed && !date.reportValidity()) return;
+                    recordInspectionReview(year,review.key,review.performed ? null : date.value);
+                    refresh();
+                    el('[data-review]').textContent=(review.performed?'Confirmation removed. ':'Confirmed '+review.title+' on '+date.value+'. ')+
+                        'Save the MAP file to keep the change. DOB filing status is unchanged.';
+                };
+                field.append(action);
+                item.append(field);
             }
             list.append(item);
         }
@@ -11795,7 +11869,9 @@ function showInspectionYears(mode='history', selectedYear) {
     function refresh() {
         const year=Number(years.value);
         const snapshot=mapInspectionHistory[year] || buildMapViewExportPayload().view;
-        rows=inspectionArchiveRows(snapshot,year);
+        rows=inspectionArchiveRows(snapshot,year,window.lastBulkSearchResults?.binGroups);
+        el('[data-review]').textContent = mapInspectionHistory[year] && rows.some(r=>r.awaiting.length) ?
+            'Review manual completions missing DOB confirmation. Check the actual test date against your records and confirm only tests completed on time. This does not mark a DOB filing as filed.' : '';
         limit=75;
         render();
 
