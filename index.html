@@ -11622,12 +11622,49 @@ function readInspectionYears(source, exportedAt) {
         if (!/^\d{4}$/.test(key) || Number(key)>=year || !snapshot?.lastBulkSearchResults?.binGroups ||
             snapshot.inspectionHistory || !Array.isArray(snapshot.additionalLocations) || !snapshot.completed || !snapshot.testDates)
             throw Error('Invalid archived inspection year.');
+        if (snapshot.filingEvidence != null &&
+            (typeof snapshot.filingEvidence !== 'object' || Array.isArray(snapshot.filingEvidence) ||
+            Object.entries(snapshot.filingEvidence).some(([bin,entry]) =>
+                !isValidMapCompletedStoreKey(bin) || !entry || typeof entry !== 'object' || Array.isArray(entry))))
+            throw Error('Invalid archived filing evidence.');
     }
     return {inspectionYear:year, inspectionHistory:history};
 }
 
 function mapBypassApplies(entry, year) {
     return !!entry?.bypassed && (!entry.annualYear || Number(entry.annualYear)===Number(year));
+}
+
+// DOB-derived latest-report dates are not automatically proof that a test
+// occurred that day. Keep the explicit performed-date evidence separate.
+function mapFilingActualDates(entry) {
+    return normalizeMapCompletedDatesRecord(entry?.filingActualDates ||
+        (/^DOB/i.test(entry?.source || '') ? {} : entry?.completedDates));
+}
+
+// A late-entered prior-year completion can arrive after that year already
+// has a full snapshot. Do not overwrite the historical MAP or discard the
+// newly supplied filing evidence when removing it from annual progress.
+function preserveArchivedFilingEvidence(snapshot, bin, entry, year) {
+    const dates = normalizeMapCompletedDatesRecord(entry.completedDates);
+    const verified = mapFilingActualDates(entry);
+    const saved = snapshot.completed[bin];
+    const archived = normalizeMapCompletedDatesRecord(saved?.completedDates);
+    const archivedVerified = mapFilingActualDates(saved);
+    for (const lane of ['pvi','category']) {
+        for (const d of dates[lane]) {
+            if (mapScheduleDateYear(d)!==year) continue;
+            const actual = verified[lane].includes(d);
+            if (archived[lane].includes(d) && (!actual || archivedVerified[lane].includes(d))) continue;
+            const evidence = (snapshot.filingEvidence ||= {});
+            const record = evidence[bin] ||= {address:entry.address || ''};
+            record.completedDates = normalizeMapCompletedDatesRecord(record.completedDates);
+            record.filingActualDates = normalizeMapCompletedDatesRecord(record.filingActualDates);
+            if (!record.address && entry.address) record.address=entry.address;
+            if (!record.completedDates[lane].includes(d)) record.completedDates[lane].push(d);
+            if (actual && !record.filingActualDates[lane].includes(d)) record.filingActualDates[lane].push(d);
+        }
+    }
 }
 
 function partitionInspectionYear(view, current) {
@@ -11683,7 +11720,11 @@ function partitionInspectionYear(view, current) {
         const markYear = stamp ? new Date(stamp < 100000000000 ? stamp*1000 : stamp).getFullYear() : previous;
         const oldYears = new Set(hasDates ? [...dates.pvi,...dates.category].map(mapScheduleDateYear) : [markYear]);
         for (const y of oldYears) {
-            if (y>=1900 && y<current && (!history[y] || history[y].datesOnly)) olderYear(y).completed[bin] = structuredClone(entry);
+            if (y<1900 || y>=current) continue;
+            const snapshot = olderYear(y);
+            // Keep existing snapshots (including earlier legacy records) intact.
+            if (snapshot.datesOnly && !snapshot.completed[bin]) snapshot.completed[bin] = structuredClone(entry);
+            preserveArchivedFilingEvidence(snapshot, bin, entry, y);
         }
         for (const lane of ['pvi','category']) dates[lane] = dates[lane].filter(d=>mapScheduleDateYear(d)===current);
         if (dates.pvi.length || dates.category.length) {
@@ -51916,32 +51957,39 @@ const mapPlanner = (() => {
     // Match a schedule to its completion only on the same building, lane and day.
     function collect(date) {
         const events = new Map();
-        function put(bin,lane,d,actual=false) {
+        function put(bin,lane,d,actual=false,archivedAddress='') {
             if (!valid(d) || !isValidMapCompletedStoreKey(bin)) return;
             const key = JSON.stringify([bin,lane,d]);
-            if (actual || !events.has(key)) events.set(key,{bin,lane,d,key,actual});
+            const previous = events.get(key);
+            if (actual || !previous) events.set(key,{bin,lane,d,key,actual,archivedAddress:archivedAddress || previous?.archivedAddress || ''});
+            else if (archivedAddress && !previous.archivedAddress) previous.archivedAddress=archivedAddress;
         }
         for (const bin of Object.keys(getMapTestDates()))
             for (const r of getMapTypedScheduleRows(bin)) put(bin,r.type,r.date);
         for (const [bin,entry] of Object.entries(getMapCompleted())) {
             const actual = normalizeMapCompletedDatesRecord(entry.completedDates);
             const scheduled = normalizeMapScheduleRecord(entry.scheduledDates);
-            const verified = normalizeMapCompletedDatesRecord(entry.filingActualDates ||
-                (/^DOB/i.test(entry.source || '') ? {} : entry.completedDates));
+            const verified = mapFilingActualDates(entry);
             for (const lane of lanes) {
                 for (const d of actual[lane] || []) put(bin,lane,d,verified[lane].includes(d) && d<=date);
                 for (const d of scheduled[lane]) put(bin,lane,d);
             }
         }
-// Archived actual dates still drive open filings. Old appointments remain history only.
-for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
-    for (const [bin,entry] of Object.entries(snapshot.completed)) {
-        const actual=normalizeMapCompletedDatesRecord(entry.completedDates); const verified=normalizeMapCompletedDatesRecord(entry.filingActualDates || (/^DOB/i.test(entry.source || "") ? {} : entry.completedDates));
-        for (const lane of ['pvi','category']) for (const d of actual[lane]) {
-            if (d.startsWith(year+'-')) put(bin,lane,d,verified[lane].includes(d));
+        // Archived actual dates still drive open filings. Old appointments remain history only.
+        // Include supplemental evidence without mutating the historical map snapshot.
+        for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
+            for (const store of [snapshot.completed, snapshot.filingEvidence]) {
+                for (const [bin,entry] of Object.entries(store || {})) {
+                    const dates = normalizeMapCompletedDatesRecord(entry?.completedDates);
+                    const verified = mapFilingActualDates(entry);
+                    const address = entry?.address || snapshot.lastBulkSearchResults?.binGroups?.[bin]?.address || '';
+                    for (const lane of ['pvi','category']) for (const d of dates[lane]) {
+                        if (mapScheduleDateYear(d)===Number(year))
+                            put(bin,lane,d,verified[lane].includes(d) && d<=date,address);
+                    }
+                }
+            }
         }
-    }
-}
         // Preserve confirmed history when MAP replaces a schedule after a DOB refresh.
         for (const [bin,items] of Object.entries(records)) {
             for (const item of items) put(bin,item.lane,item.d);
@@ -51950,7 +51998,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
         for (const r of events.values()) {
             const {bin,lane,d} = r;
             const saved = records[bin]?.filter(x => x.lane===lane && x.d===d) || [];
-            const address = String(getMapBuildingAddressForBin(bin) || getMapCompleted()[bin]?.address || bin);
+            const address = String(getMapBuildingAddressForBin(bin) || getMapCompleted()[bin]?.address || r.archivedAddress || bin);
             for (const item of saved.length ? saved : [{kind:lane,device:'',filed:''}]) {
                 const {kind,device,filed}=item;
                 const confirmed=r.actual || !!saved.length;
