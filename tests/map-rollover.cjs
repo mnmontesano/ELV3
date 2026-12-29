@@ -23,13 +23,35 @@ const d={device_number:'1P1',device_type:'Elevator',cat5_latest_report_filed:'20
 const v=normalizeImportedMapView({exportedAt:Date.parse('2026-12-31T12:00:00Z'),view:{
     lastBulkSearchResults:{binGroups:{1234567:{devices:[d]},1234568:{devices:[{device_number:'1P2'}]}}},
     completed:{1234567:{completionType:'Full',completedDates:{category:['2026-12-20'],pvi:['2026-04-15']},scheduledDates:{category:['2027-05-01']}},1234569:true,1234570:{completionType:'PVI',completedDates:{pvi:['2026-08-01']}}},
-    notes:{1234567:'Call ahead'},testDates:{1234567:{pvi:['2026-05-01','2027-01-20','2028-01-20']}},
+    inProcess:{1234568:{date:'2026-12-22'}},hold:{1234569:{address:'Test',timestamp:1798000000000}},notes:{1234567:'Call ahead'},testDates:{1234567:{pvi:['2026-05-01','2027-01-20','2028-01-20']}},
     pviBypasses:{[key]:{bypassed:true}},cat1Bypasses:{[key]:{bypassed:true,annualYear:2026}}
 }});
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 check(partitionInspectionYear(v,2027),'legacy year');
 mapInspectionHistory=v.inspectionHistory;
 const old=mapInspectionHistory[2026];
+check(v.inProcess[1234568] && v.hold[1234569],'retain both operational statuses');
+const example=structuredClone(old);
+example.completed[1234568]={source:'Manual',completionType:'PVI',completedDates:{pvi:['2026-10-15']}};
+mapInspectionHistory[2026]=example;
+const pending=()=>inspectionArchiveRows(example,2026).find(r=>r.name.includes('1234568'));
+check(pending().missing.length===1 && pending().awaiting.length===1,'review only marked test');
+const review=pending().reviews[0];
+check(review.suggested==='2026-10-15','suggest manual date');
+for(const bad of ['2027-01-02','2026-02-30','']) {
+    let rejected=false;
+    try {recordInspectionReview(2026,review.key,bad)} catch {rejected=true}
+    check(rejected,'invalid date');
+}
+recordInspectionReview(2026,review.key,review.suggested);
+check(!pending().awaiting.length && pending().confirmed.length===1 && pending().missing.length===1 && !pending().progress.PVI.done,'review isolated from DOB and other tests');
+const saved=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(v))));
+check(saved.inspectionHistory[2026].manualReviews[review.key].performed===review.suggested && saved.inProcess[1234568].date==='2026-12-22' && saved.hold[1234569].address==='Test','save and reload');
+const refreshed=inspectionArchiveRows(example,2026,{1234568:{devices:[{device_number:'1P2',periodic_latest_inspection:'2026-10-15'}]}}).find(r=>r.name.includes('1234568'));
+check(!refreshed.confirmed.length && refreshed.progress.PVI.done===1,'later DOB evidence supersedes review');
+recordInspectionReview(2026,review.key,null);
+check(pending().awaiting.length===1,'undo confirmation');
+mapInspectionHistory[2026]=old;
 v.lastBulkSearchResults.binGroups[1234567].devices[0].periodic_latest_inspection='2027-01-02';
 check(old.lastBulkSearchResults.binGroups[1234567].devices[0].periodic_latest_inspection==='2026-12-20','DOB refresh isolation');
 const other=normalizeImportedMapView({view:{inspectionYear:2027,lastBulkSearchResults:{binGroups:{}}}});
