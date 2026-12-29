@@ -5,6 +5,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://www.googletagmanager.com https://www.google-analytics.com; style-src 'self' 'unsafe-inline' https://unpkg.com; connect-src 'self' https:; img-src 'self' data: blob: https://unpkg.com https://*.tile.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob: https://forms.office.com; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests">
+    <script>
+    // Historical maps run the same page in a separate browsing context. Keep
+    // preferences and device bypass writes out of the live browser stores.
+    const historicalMapYear = Number(window.frameElement?.dataset?.inspectionArchive) || 0;
+    if (historicalMapYear) {
+        document.documentElement.classList.add('historicMap');
+        for (const type of ['localStorage','sessionStorage']) {
+            const values = new Map();
+            try {
+                const theme = window[type].getItem('theme');
+                if (theme) values.set('theme',theme);
+            } catch {}
+            Object.defineProperty(window,type,{value:{
+                getItem:key=>values.get(String(key)) ?? null,
+                setItem:(key,value)=>values.set(String(key),String(value)),
+                removeItem:key=>values.delete(String(key)),
+                clear:()=>values.clear(),
+                key:index=>Array.from(values.keys())[index] ?? null,
+                get length(){return values.size}
+            }});
+        }
+    }
+    </script>
+    <style>
+    #inspectionMapViewer {background:var(--card-bg,Canvas);color:var(--text-color,CanvasText);padding:0;border:none;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0}
+    #inspectionMapViewer[open] {display:flex;flex-direction:column}
+    #inspectionMapViewer header {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;background:#17344d;color:white;padding:9px 14px;font:14px/1.4 system-ui}
+    #inspectionMapViewer :is(select,button) {margin:0;padding:6px 10px;border:1px solid #aec9df;border-radius:6px;background:#fff;color:#163650;font:600 14px system-ui;cursor:pointer}
+    #inspectionMapViewer header span {flex:1;min-width:180px}
+    #inspectionMapViewer iframe {flex:1;width:100%;min-height:0;border:none}
+    #inspectionMapViewer [role=status] {padding:20px}
+    .historicMap :is(#mapFileMenu,#mapMinimizeBtn,#mapFullscreenBtn,#mapFutureYearButton,#mapDobUpdateButton,#mapOpenTerminalBtn,#mapYearReport,#mapYearOutstanding,#mapSelectButton,#mapMissingDevicesFileInput) {display:none!important}
+    @media (max-width:600px) {
+        #inspectionMapViewer header {gap:6px;padding:6px 8px;font-size:12px}
+        #inspectionMapViewer header span {order:3;flex-basis:100%}
+        #inspectionMapViewer header button {margin-left:auto}
+    }
+    </style>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-PR3VX3E1X2"></script>
     <script>
@@ -1114,8 +1152,8 @@
                                         <span aria-hidden="true">▾</span>
                                     </button>
                                     <div id="mapViewMenuPanel" class="map-dob-menu-panel" hidden>
-<button type="button" onclick="closeMapViewMenu(); showInspectionYears()">Inspection Year</button>
-<button type="button" onclick="closeMapViewMenu(); showInspectionYears('missing')">Outstanding inspections</button>
+<button id="mapYearReport" type="button" onclick="closeMapViewMenu(); showInspectionYears()">Inspection Year</button>
+<button id="mapYearOutstanding" type="button" onclick="closeMapViewMenu(); showInspectionYears('missing')">Outstanding inspections</button>
                                         <button type="button" id="mapDashboardButton" onclick="closeMapViewMenu(); toggleMapDashboard()" aria-pressed="false" title="Switch between the map and a testing dashboard">
                                             <span id="mapDashboardButtonIcon">📊</span> <span id="mapDashboardButtonLabel">Dashboard</span>
                                         </button>
@@ -3176,7 +3214,7 @@
         // Function to check for missed required tests in prior years
         function getMissedRequiredTests(device, machineType = '') {
             const missedTests = [];
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
 
             // Get all test dates
             const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
@@ -3386,7 +3424,7 @@
     </template>
     <template data-guide-tab="map" data-title="MAP">
   <p>Visualize properties and organize inspection and testing work by location.</p>
-  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file. Select Building Locations (the pin on small screens) for counts and the current file name. On compact screens, open View for Terminal and Focus Mode. On narrow screens, View also contains the year and Select buttons.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filing reminders start five days before the deadline by default (PVI day 9, CAT 1 and CAT 5 day 16). Confirm estimated dates before relying on them. Check the separate CAT 5 anniversary cutoff. Change the reminder window below the list. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Turn on DOB filing dates to show purple counts of outstanding reports alongside teal inspection counts. Select a day for details. Deadlines from unconfirmed dates are estimates. Archived reports still count until filed. This browser remembers the setting. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Open shows outstanding reports. Choose a status or filter by test date, deadline or date filed. Use the same start and end for one day. MAP actual dates count as confirmed. Review scheduled dates and choose CAT 1 or CAT 5 for Category tests. Use Edit to list each tested device and report separately. Leave Filed on blank until submitted. Mark as filed records a date and moves that report to Filed. DOB data is a reference only. Archive hides reports without stopping reminders. Restore them in Archived. Save with MAP → File → Save.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Open the DOB dropdown in the MAP header to see the last update or select DOB Info Update to refresh. Yellow means the recorded update is more than four days old. Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
+  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file. Select Building Locations (the pin on small screens) for counts and the current file name. On compact screens, open View for Terminal and Focus Mode. On narrow screens, View also contains the year and Select buttons.</dd></div><div class="vt-guide-tool"><dt>Inspection Year</dt><dd>Open View, choose Inspection Year, then pick an archived year and select Open map. Use the map as usual to search, filter and inspect buildings. Switch years in the archive bar or choose Return to active map. Changes made in an archived map are temporary. Years with only partial appointment records are available as reports.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filing reminders start five days before the deadline by default (PVI day 9, CAT 1 and CAT 5 day 16). Confirm estimated dates before relying on them. Check the separate CAT 5 anniversary cutoff. Change the reminder window below the list. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Turn on DOB filing dates to show purple counts of outstanding reports alongside teal inspection counts. Select a day for details. Deadlines from unconfirmed dates are estimates. Archived reports still count until filed. This browser remembers the setting. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Open shows outstanding reports. Choose a status or filter by test date, deadline or date filed. Use the same start and end for one day. MAP actual dates count as confirmed. Review scheduled dates and choose CAT 1 or CAT 5 for Category tests. Use Edit to list each tested device and report separately. Leave Filed on blank until submitted. Mark as filed records a date and moves that report to Filed. DOB data is a reference only. Archive hides reports without stopping reminders. Restore them in Archived. Save with MAP → File → Save.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Open the DOB dropdown in the MAP header to see the last update or select DOB Info Update to refresh. Yellow means the recorded update is more than four days old. Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
     </template>
     <template data-guide-tab="dates" data-title="DATES">
   <p>Calculate dates before or after a selected day for inspection planning and general scheduling.</p>
@@ -4884,7 +4922,7 @@
             }
             const year = typeof getMapDisplayedCalendarYear === 'function'
                 ? getMapDisplayedCalendarYear()
-                : new Date().getFullYear();
+                : mapToday().getFullYear();
             const loaded = !!(
                 (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups && Object.keys(window.lastBulkSearchResults.binGroups).length)
                 || (Array.isArray(mapBuildingsData) && mapBuildingsData.length)
@@ -5099,7 +5137,7 @@
                     const mostRecentDate = dates.length > 0 ? new Date(Math.max.apply(null, dates)) : null;
 
                     // Calculate days since most recent inspection
-                    const today = new Date();
+                    const today = mapToday();
                     const daysSinceInspection = mostRecentDate ?
                         Math.floor((today - mostRecentDate) / (1000 * 60 * 60 * 24)) : null;
 
@@ -5445,7 +5483,7 @@
                 return;
             }
             
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             
             // Sort devices: Active devices first, removed/deleted at bottom
             const sortedDevices = buildingData.devices ? [...buildingData.devices].sort((a, b) => {
@@ -6103,7 +6141,7 @@
                     isExpandableBuildingList: true,
                     renderItem: (b, index) => {
                         const groupId = `allBuildingsGroup_${Date.now()}_${index}`;
-                        const currentYear = new Date().getFullYear();
+                        const currentYear = mapToday().getFullYear();
                         
                         const deviceTableRows = b.devices ? b.devices.map((d, idx) => {
                             const rowBg = idx % 2 === 0 ? 'var(--input-bg)' : 'var(--panel-bg)';
@@ -6165,7 +6203,7 @@
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">CAT 1</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">CAT 5</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Next CAT5</th>
-                                                <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">${new Date().getFullYear()} Status</th>
+                                                <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">${mapToday().getFullYear()} Status</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Ready</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Eligible</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Violations</th>
@@ -6190,7 +6228,7 @@
                     renderItem: (b, index) => {
                         const groupId = `allViolationsGroup_${Date.now()}_${index}`;
                         const violationsId = `${groupId}_violations`;
-                        const currentYear = new Date().getFullYear();
+                        const currentYear = mapToday().getFullYear();
                         
                         // Generate device rows - show ALL devices in the building
                         const deviceTableRows = b.allDevices ? b.allDevices.map((d, idx) => {
@@ -6327,7 +6365,7 @@
                     renderItem: (b, index) => {
                         const groupId = `buildingsWithViolationsGroup_${Date.now()}_${index}`;
                         const violationsId = `${groupId}_violations`;
-                        const currentYear = new Date().getFullYear();
+                        const currentYear = mapToday().getFullYear();
                         
                         const deviceTableRows = b.devices ? b.devices.map((d, idx) => {
                             const rowBg = idx % 2 === 0 ? 'var(--input-bg)' : 'var(--panel-bg)';
@@ -6415,7 +6453,7 @@
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">CAT 1</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">CAT 5</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Next CAT5</th>
-                                                <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">${new Date().getFullYear()} Status</th>
+                                                <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">${mapToday().getFullYear()} Status</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Ready</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Eligible</th>
                                                 <th style="padding: 8px 6px; text-align: center; font-weight: 600; color: var(--header-color); border: 1px solid var(--input-border); white-space: nowrap;">Violations</th>
@@ -7271,7 +7309,7 @@
                     const mostRecentDate = dates.length > 0 ? new Date(Math.max.apply(null, dates)) : null;
                     
                     // Calculate days since most recent inspection
-                    const today = new Date();
+                    const today = mapToday();
                     const daysSinceInspection = mostRecentDate ? 
                         Math.floor((today - mostRecentDate) / (1000 * 60 * 60 * 24)) : null;
                     
@@ -7547,8 +7585,8 @@
                     ).length;
 
                     // Calculate test eligibility counts
-                    const currentYearForEligibility = new Date().getFullYear();
-                    const todayForEligibility = new Date();
+                    const currentYearForEligibility = mapToday().getFullYear();
+                    const todayForEligibility = mapToday();
                     
                     // Calculate eligible devices and break down by completion status
                     // Completed devices should NOT count toward Ready count
@@ -7727,7 +7765,7 @@
 
                     // Count devices with both periodic and category tests completed in current year
                     // Note: currentYear automatically updates each year - no hardcoded year needed
-                    const currentYear = new Date().getFullYear();
+                    const currentYear = mapToday().getFullYear();
                     let devicesWithBothTests = 0;
                     let devicesWithOneTest = 0;
                     let devicesWithNoTests = 0;
@@ -7931,7 +7969,7 @@
                             </div>
                             <div style="margin-bottom: 15px; padding: 12px; background: var(--panel-bg); border-radius: 5px; border: 1px solid var(--input-border);">
                                 <div style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
-                                    <!-- Year updates automatically via currentYear variable (new Date().getFullYear()) -->
+                                    <!-- Year updates automatically via currentYear variable (mapToday().getFullYear()) -->
                                     <strong style="color: var(--header-color);">${currentYear} Test Completion Status:</strong>
                                     <button onclick="toggleTestCompletionStatus()" 
                                             id="testCompletionStatusBtn"
@@ -8491,8 +8529,8 @@
 
         // Helper function to calculate test status for sorting
         function calculateTestStatusForSorting(device) {
-            const currentYear = new Date().getFullYear();
-            const today = new Date();
+            const currentYear = mapToday().getFullYear();
+            const today = mapToday();
             
             const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
             const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
@@ -8655,8 +8693,8 @@
                                 const mostRecentDate = dates.length > 0 ? new Date(Math.max.apply(null, dates)) : null;
                                 
                                 // Calculate test status based on new requirements
-                                const currentYear = new Date().getFullYear();
-                                const today = new Date();
+                                const currentYear = mapToday().getFullYear();
+                                const today = mapToday();
                                 
                                 // Check if acceptance test was done in a previous year
                                 const acceptanceTestInPreviousYear = allDatesAreSame && 
@@ -8980,7 +9018,7 @@
                                                         
                                                         if (needsOneMoreTest) {
                                                             // Calculate days remaining in the current year
-                                                            const today = new Date();
+                                                            const today = mapToday();
                                                             const endOfYear = new Date(today.getFullYear(), 11, 31, 23, 59, 59, 999);
                                                             const timeDiff = endOfYear - today;
                                                             const daysRemaining = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
@@ -9337,7 +9375,7 @@
                 // Get building address from first device
                 const buildingAddress = data[0] ? `${data[0].house_number || ''} ${data[0].street_name || ''}, ${data[0].borough || ''}`.trim() : 'N/A';
                 const binNumber = data[0]?.bin || 'N/A';
-                const currentYear = new Date().getFullYear();
+                const currentYear = mapToday().getFullYear();
 
                 // Create CSV header with reordered fields (user requested order first, then others)
                 let csvContent = 'BIN,Device Number,Device Type,Status,Address,Borough,ZIP Code,Block,Lot,' +
@@ -9547,7 +9585,7 @@
                 const link = document.createElement('a');
                 const url = URL.createObjectURL(blob);
                 link.setAttribute('href', url);
-                link.setAttribute('download', `bin_${binNumber}_complete_export_${new Date().toISOString().split('T')[0]}.csv`);
+                link.setAttribute('download', `bin_${binNumber}_complete_export_${mapToday().toISOString().split('T')[0]}.csv`);
                 link.style.visibility = 'hidden';
                 document.body.appendChild(link);
                 link.click();
@@ -10158,7 +10196,7 @@
                     group.devices.some(device => device.violations && device.violations.length > 0)).length;
                 
                 // Create lists for clickable summary items
-                const currentYear = new Date().getFullYear();
+                const currentYear = mapToday().getFullYear();
                 const allBuildingsList = Object.entries(binGroups).map(([bin, group]) => ({
                     bin,
                     address: group.address,
@@ -10210,7 +10248,7 @@
                         let isReadyForTesting = false;
                         let eligibilityDate = null;
                         if (mostRecentTestDate) {
-                            const daysSince = Math.floor((new Date() - mostRecentTestDate) / (1000 * 60 * 60 * 24));
+                            const daysSince = Math.floor((mapToday() - mostRecentTestDate) / (1000 * 60 * 60 * 24));
                             isReadyForTesting = daysSince >= 91;
                             eligibilityDate = new Date(mostRecentTestDate);
                             eligibilityDate.setDate(eligibilityDate.getDate() + 91);
@@ -10328,7 +10366,7 @@
                     let isReadyForTesting = false;
                     let eligibilityDate = null;
                     if (mostRecentTestDate) {
-                        const daysSince = Math.floor((new Date() - mostRecentTestDate) / (1000 * 60 * 60 * 24));
+                        const daysSince = Math.floor((mapToday() - mostRecentTestDate) / (1000 * 60 * 60 * 24));
                         isReadyForTesting = daysSince >= 91;
                         eligibilityDate = new Date(mostRecentTestDate);
                         eligibilityDate.setDate(eligibilityDate.getDate() + 91);
@@ -10543,7 +10581,7 @@
                                 : null;
                         }
                         
-                        const today = new Date();
+                        const today = mapToday();
                         today.setHours(0, 0, 0, 0);
                         
                         let eligibleTestDate = null;
@@ -10754,7 +10792,7 @@
                 });
 
                 // Pre-calculate ready/not ready for Building Breakdown table sorting
-                const todayForBreakdown = new Date();
+                const todayForBreakdown = mapToday();
                 todayForBreakdown.setHours(0, 0, 0, 0);
                 
                 const buildingBreakdownData = sortedBinEntries.map(([bin, group]) => {
@@ -11030,7 +11068,7 @@
                     `;
 
                     // Sort devices: removed/deleted last, then devices missing a required test this year, then not ready, then violations.
-                    const todayForSort = new Date();
+                    const todayForSort = mapToday();
                     todayForSort.setHours(0, 0, 0, 0);
                     
                     const sortedDevices = [...group.devices].sort((a, b) => {
@@ -11181,7 +11219,7 @@
                         // Calculate test eligibility based on the 91-day rule and applicable tests.
                         const testDates = [cat1Date, cat5NotApplicable ? null : cat5Date, pviDate].filter(date => date !== null);
                         const mostRecentTestDate = testDates.length > 0 ? new Date(Math.max.apply(null, testDates)) : null;
-                        const today = new Date();
+                        const today = mapToday();
                         let isReadyForTesting = false;
                         let daysSinceLastTest = null;
                         let eligibilityDate = null;
@@ -11457,7 +11495,7 @@
                     notFound: notFound
                 };
                 if (renderOpts.isNewSearch) {
-mapInspectionHistory = {}; mapInspectionYear = new Date().getFullYear(); inspectionFileId = null; currentMapViewFileHandle = null; currentMapViewFileName = null;
+mapInspectionHistory = {}; mapInspectionYear = mapToday().getFullYear(); inspectionFileId = null; currentMapViewFileHandle = null; currentMapViewFileName = null;
                     resetMapTestBypassesForNewSearch();
                     setMapDobInfoUpdatedAt(null);
                 }
@@ -11541,7 +11579,7 @@ mapInspectionHistory = {}; mapInspectionYear = new Date().getFullYear(); inspect
         let mapTestDates = {};
         let mapDeadlines = {};
         let mapNotes = {}; // notes for mapNotesYear, the calendar year they were written for
-        let mapNotesYear = new Date().getFullYear();
+        let mapNotesYear = mapToday().getFullYear();
         let mapNotesByYear = {}; // year → { BIN → note } for every other year
         let mapAddressCodes = {}; // key: BIN or custom:lat,lng → code number shown with that address
         let mapCat5Bypasses = {}; // key: "BIN::DEVICE_NUMBER" → { bypassed, note, timestamp }
@@ -11569,7 +11607,7 @@ mapInspectionHistory = {}; mapInspectionYear = new Date().getFullYear(); inspect
         let currentMapViewFileHandle = null;
         let currentMapViewFileName = null;
 // A file owns its history. Never install a historical snapshot into the live map.
-let mapInspectionYear = new Date().getFullYear();
+let mapInspectionYear = mapToday().getFullYear();
 let mapInspectionHistory = {};
 const inspectionLanes = ['pvi','category','general'];
 
@@ -11765,6 +11803,139 @@ function inspectionArchiveRows(snapshot, year, latestGroups={}) {
     return rows;
 }
 
+function mapToday() {
+    // Treat archived schedules, test cutoffs and progress as of year-end.
+    return typeof historicalMapYear==='number' && historicalMapYear ?
+        new Date(historicalMapYear,11,31,12) : new Date();
+}
+
+function hasInspectionMap(snapshot) {
+    return !!snapshot && !snapshot.datesOnly &&
+        (Object.keys(snapshot.lastBulkSearchResults?.binGroups || {}).length>0 || !!snapshot.additionalLocations?.length);
+}
+
+function inspectionMapCopy(snapshot,year) {
+    if (!hasInspectionMap(snapshot)) throw Error('No building snapshot for this year.');
+    const copy = structuredClone(snapshot);
+    copy.inspectionYear=year;
+    copy.inspectionHistory={};
+    copy.notesYear=year;
+    copy.bulkDeviceNumbers=(copy.bulkDeviceChunks || []).join('');
+    delete copy.bulkDeviceChunks;
+    // Keep only appointments and dated completions belonging to the selection.
+    const inYear=d=>mapScheduleDateYear(d)===year;
+    function scheduled(source) {
+        const dates=normalizeMapScheduleRecord(source);
+        for (const lane of inspectionLanes) dates[lane]=dates[lane].filter(inYear);
+        return dates;
+    }
+    for (const [bin,record] of Object.entries(copy.testDates)) {
+        const dates=scheduled(record);
+        if (getMapScheduleDates(dates).length) copy.testDates[bin]=dates;
+        else delete copy.testDates[bin];
+    }
+    for (const [bin,entry] of Object.entries(copy.completed)) {
+        entry.scheduledDates=scheduled(entry.scheduledDates);
+        const dates=normalizeMapCompletedDatesRecord(entry.completedDates);
+        if (!dates.pvi.length && !dates.category.length) continue;
+        const pvi=dates.pvi.filter(inYear), category=dates.category.filter(inYear);
+        if (!pvi.length && !category.length) { delete copy.completed[bin]; continue; }
+        if (pvi.length!==dates.pvi.length || category.length!==dates.category.length)
+            entry.testType=entry.completionType=pvi.length && category.length?'Full':pvi.length?'PVI':'Category';
+        entry.completedDates={pvi,category};
+    }
+    return copy;
+}
+
+let historicalMapReviews = new Map();
+function archivedReviewHtml(bin) {
+    if (!historicalMapYear) return '';
+    const labels=historicalMapReviews.get(String(bin)) || [];
+    return labels.map(label=>'<div style="padding:4px 0;font-size:12px">Reviewer confirmed · '+escapeMapSuggestionHtml(label)+'</div>').join('');
+}
+
+function loadInspectionMap(snapshot) {
+    if (!historicalMapYear || !window.frameElement || !window.L || historicalMapYear!==Number(snapshot.inspectionYear)) throw Error('Map controls failed to load.');
+    // Reuse the normal file validator before passing stored data to popup templates.
+    const copy=inspectionMapCopy(snapshot,historicalMapYear);
+    const view=normalizeImportedMapView({view:copy});
+    for (const [key,review] of Object.entries(copy.manualReviews || {})) {
+        const [bin,device,test]=key.split('::');
+        if (!isReviewedTestDate(review?.performed,historicalMapYear)) continue;
+        if (!historicalMapReviews.has(bin)) historicalMapReviews.set(bin,[]);
+        historicalMapReviews.get(bin).push([device,test,review.performed].join(' · '));
+    }
+    currentMapViewFileName=historicalMapYear+' archive';
+    restoreMapViewState(view);
+}
+
+function openInspectionMap(year) {
+    const snapshot=mapInspectionHistory[year];
+    if (historicalMapYear || !hasInspectionMap(snapshot)) return;
+    document.getElementById('inspectionYearsDialog')?.close();
+    document.getElementById('inspectionMapViewer')?.close();
+    const viewer=document.createElement('dialog');
+    viewer.id='inspectionMapViewer';
+    viewer.setAttribute('aria-label','Historical inspection map');
+    viewer.innerHTML=`<header>
+        <label>Archived map <select aria-label="Archived inspection year"></select></label>
+        <span>Year-end snapshot · Changes here are temporary.</span>
+        <button type="button">Return to active map</button>
+    </header><div role="status"></div>`;
+    const selector=viewer.querySelector('select'), status=viewer.querySelector('[role=status]');
+    for (const key of Object.keys(mapInspectionHistory).sort().reverse())
+        if (hasInspectionMap(mapInspectionHistory[key])) selector.add(new Option(key,key));
+    selector.value=String(year);
+    let frame, timer;
+    function display() {
+        clearTimeout(timer);
+        frame?.remove();
+        const selected=Number(selector.value);
+        const data=mapInspectionHistory[selected];
+        const next=document.createElement('iframe');
+        frame=next;
+        next.title=selected+' inspection map';
+        next.dataset.inspectionArchive=String(selected);
+        next.style.visibility='hidden';
+        status.hidden=false;
+        status.textContent='Opening the '+selected+' inspection map…';
+        function fail() {
+            if (frame!==next) return;
+            clearTimeout(timer);
+            next.remove();
+            status.hidden=false;
+            status.textContent='Unable to open the archived map. Return to the active map to use the year history report.';
+        }
+        next.onLoadError=fail;
+        next.onMapClose=()=>viewer.close();
+        next.onMapReady=()=>{
+            if (frame!==next || !viewer.open) return;
+            clearTimeout(timer);
+            next.style.visibility='visible';
+            status.hidden=true;
+            next.focus();
+            next.onMapReady=null;
+        };
+        next.onload=()=>{
+            if (!viewer.open || next!==frame) return;
+            try { next.contentWindow.loadInspectionMap(data); }
+            catch (error) { console.warn('Archived map unavailable',error); fail(); }
+        };
+        const url=new URL(location.href);
+        url.hash='';
+        url.search='?inspectionArchive='+selected;
+        next.src=url.href;
+        timer=setTimeout(fail,30000);
+        viewer.append(next);
+    }
+    selector.onchange=display;
+    viewer.querySelector('button').onclick=()=>viewer.close();
+    viewer.onclose=()=>{clearTimeout(timer);viewer.remove()};
+    document.body.append(viewer);
+    viewer.showModal();
+    display();
+}
+
 function showInspectionYears(mode='history', selectedYear) {
     document.getElementById('inspectionYearsDialog')?.remove();
     const dialog = document.createElement('dialog');
@@ -11778,6 +11949,7 @@ function showInspectionYears(mode='history', selectedYear) {
         <p data-intro></p>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <label>Inspection year <select data-year></select></label>
+          <button type="button" data-open-map style="margin:0;padding:8px 14px;border:0;border-radius:6px;background:#1462ae;color:white;cursor:pointer;font-weight:600"></button>
           <select aria-label="Inspection report" data-mode>
             <option value="history">Year history</option>
             <option value="missing">Outstanding inspections</option>
@@ -11869,6 +12041,10 @@ function showInspectionYears(mode='history', selectedYear) {
     function refresh() {
         const year=Number(years.value);
         const snapshot=mapInspectionHistory[year] || buildMapViewExportPayload().view;
+        const openMap=el('[data-open-map]');
+        openMap.hidden=year!==mapInspectionYear && !hasInspectionMap(snapshot);
+        openMap.textContent=year===mapInspectionYear?'Return to active map':'Open '+year+' map';
+        openMap.onclick=()=>year===mapInspectionYear ? dialog.close() : openInspectionMap(year);
         rows=inspectionArchiveRows(snapshot,year,window.lastBulkSearchResults?.binGroups);
         el('[data-review]').textContent = mapInspectionHistory[year] && rows.some(r=>r.awaiting.length) ?
             'Review manual completions missing DOB confirmation. Check the actual test date against your records and confirm only tests completed on time. This does not mark a DOB filing as filed.' : '';
@@ -11894,6 +12070,7 @@ function announceInspectionRollover(view, previous) {
 }
 
 function checkInspectionYear() {
+    if (historicalMapYear) return;
     if (mapInspectionYear>=new Date().getFullYear()) return;
     if (!window.lastBulkSearchResults?.binGroups) return;
     const view=structuredClone(buildMapViewExportPayload().view);
@@ -12793,6 +12970,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
         }
 
         async function downloadMapViewFile() {
+            if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
             const hasResults = window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups;
             if (!hasResults) {
                 alert('No map data to save. Run a bulk lookup or load a save file first.');
@@ -12853,6 +13031,7 @@ const jsonString = mapYearFileText(exportPayload); if (!jsonString) return;
         }
 
         async function saveMapViewAs() {
+            if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
             const hasResults = window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups;
             if (!hasResults) {
                 alert('No map data to save. Run a bulk lookup or load a save file first.');
@@ -13843,7 +14022,7 @@ const jsonString = mapYearFileText(exportPayload); if (!jsonString) return;
         }
 
         function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {
-            const year = currentYear || new Date().getFullYear();
+            const year = currentYear || mapToday().getFullYear();
             const statusText = (device.device_status || '').toUpperCase();
             const typeText = (device.device_type || '').toUpperCase();
             const machineText = (device.machine_type || device.machineType || '').toUpperCase();
@@ -13928,7 +14107,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             const violationCount = Array.isArray(device.violations) ? device.violations.length : 0;
             if (violationCount > 0) return 1;
 
-            const today = new Date();
+            const today = mapToday();
             today.setHours(0, 0, 0, 0);
             const mostRecent = testInfo.isDismantled
                 ? testInfo.pviDate
@@ -13963,7 +14142,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
 
         function getMapDeviceReportNextTestAvailability(testInfo, today) {
             const pending = getMapDeviceReportPendingTests(testInfo);
-            const dayStart = today || new Date();
+            const dayStart = today || mapToday();
             dayStart.setHours(0, 0, 0, 0);
             if (testInfo.isRemoved || testInfo.isNotApplicable) {
                 return { pending: [], nextTest: null, availableDate: null, daysUntil: null, isAvailableNow: false };
@@ -13998,8 +14177,8 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
         /** Device Report-style details body for new-device review dropdowns. */
         function renderMapDeviceReportBodyHtml(device, options) {
             const opts = options || {};
-            const currentYear = opts.currentYear || new Date().getFullYear();
-            const today = opts.today || new Date();
+            const currentYear = opts.currentYear || mapToday().getFullYear();
+            const today = opts.today || mapToday();
             const idPrefix = String(opts.idPrefix || 'devReport').replace(/[^a-zA-Z0-9_-]/g, '_');
             const binHint = opts.bin || (device && device.bin) || '';
             const testInfo = getMapDeviceReportTestInfo(device, currentYear, binHint);
@@ -14531,12 +14710,12 @@ if (mapBypassApplies(getMapDeviceTestBypass('cat5',findMapBinForDevice(device,bi
 const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (!cat5Date || isNaN(cat5Date.getTime())) return false;
             const nextDueYear = cat5Date.getFullYear() + 5;
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             if (year <= currentYear) return nextDueYear <= year;
             return nextDueYear === year;
         }
 
-        function getMapCategory5NextDueYear(device, binHint, year = new Date().getFullYear()) {
+        function getMapCategory5NextDueYear(device, binHint, year = mapToday().getFullYear()) {
             if (!device || !mapDobDeviceIsActiveForCompletion(device)) return null;
 if (mapBypassApplies(getMapDeviceTestBypass('cat5',findMapBinForDevice(device,binHint),device.device_number),year)) return null;
             const status = String(device.device_status || '').toUpperCase();
@@ -14638,7 +14817,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function mapDevicesStillMissingUnbypassedTest(devices, binHint, year) {
             const list = Array.isArray(devices) ? devices : [];
             if (!list.length) return false;
-            const reviewYear = Number(year) || new Date().getFullYear();
+            const reviewYear = Number(year) || mapToday().getFullYear();
             return list.some(device => !mapDobDeviceHasRequiredCurrentYearCompletion(device, reviewYear, binHint));
         }
 
@@ -14678,7 +14857,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 ? window.lastBulkSearchResults.binGroups
                 : {};
             const completed = getMapCompleted();
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             const source = sourceLabel || 'DOB Device Data';
             const autoCompleted = [];
             Array.from(candidateBins || []).forEach(bin => {
@@ -15117,7 +15296,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const catResultsHtml = renderDobInfoChangeSection('CAT Results', catChanges, 'No CAT 1 or CAT 5 date changes were found.', '#1a73e8', catChanges.length > 0 || changes.length === 0);
             const pviResultsHtml = renderDobInfoChangeSection('PVI Results', pviChanges, 'No PVI date changes were found.', '#6f42c1', pviChanges.length > 0 || changes.length === 0);
 
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             const autoCompletedHtml = autoCompleted.length > 0
                 ? `<details open style="margin-top:10px; border-radius:8px; background:rgba(39,174,96,0.1); border:1px solid rgba(39,174,96,0.35); color:#27ae60; font-size:0.9em; overflow:hidden;">
                     <summary style="padding:10px 12px; cursor:pointer; font-weight:700;">
@@ -15273,6 +15452,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         async function updateMapViewDobInfo() {
+            if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
             const updateButton = document.getElementById('mapDobUpdateButton');
             if (updateButton && updateButton.disabled) return;
             if (!window.lastBulkSearchResults || !window.lastBulkSearchResults.binGroups) {
@@ -17143,7 +17323,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             for (const [row, proposed] of proposedCompletionRows) {
                 const completionType = normalizeMapCompletedTestType(proposed.completionType);
                 if (!completionType) continue;
-                const completionDate = proposed.completionDate || formatLocalDateInputValue(new Date());
+                const completionDate = proposed.completionDate || formatLocalDateInputValue(mapToday());
                 if (!confirmMapManualDateForDobCompletedTest(row.bin, completionType, completionDate)) {
                     setMapTableStatus(modal, 'Completion change canceled. Your pending Table View edits were kept.', '#ff9800');
                     return false;
@@ -17349,7 +17529,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function mapTextViewExportFileName(extension, meta, date) {
-            const day = date || new Date().toISOString().slice(0, 10);
+            const day = date || mapToday().toISOString().slice(0, 10);
             const heading = String((meta && meta.heading) || 'map-text-view')
                 .toLowerCase()
                 .replace(/&/g, ' and ')
@@ -18302,7 +18482,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function mapCompletedEntryDateForYear(entry, year) {
             if (!entry) return null;
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const rawTimestamp = entry.timestamp !== undefined && entry.timestamp !== null
                 ? entry.timestamp
                 : entry.completedAt;
@@ -18323,7 +18503,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function mapCompletedEntryHasLaneDateForYear(entry, testType, year) {
             if (!entry) return false;
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const normalizedType = normalizeMapCompletedTestType(testType);
             const schedule = normalizeMapScheduleRecord(entry.scheduledDates);
             const completedDates = normalizeMapCompletedDatesRecord(entry.completedDates);
@@ -18355,7 +18535,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         // (DOB Info Update / device data) or a manual completion date covers it.
         function mapBuildingHasDatedTestCompletion(view, bin, testType, building, year) {
             const key = String(bin);
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const normalizedType = normalizeMapCompletedTestType(testType);
             if (!normalizedType) return false;
 
@@ -18370,7 +18550,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         // Partial = only one of PVI / Category has a dated completion (still missing the other).
         function mapViewIsPartiallyCompleted(view, bin, building) {
             if (mapViewIsFullyCompleted(view, bin, building)) return false;
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             const hasPvi = mapBuildingHasDatedTestCompletion(view, bin, 'PVI', building, year);
             const hasCategory = mapBuildingHasDatedTestCompletion(view, bin, 'Category', building, year);
             if (hasPvi || hasCategory) return true;
@@ -18380,13 +18560,13 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         // Full = both PVI and Category have dated completions (manual date and/or DOB date).
         function mapViewIsFullyCompleted(view, bin, building) {
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             return mapBuildingHasDatedTestCompletion(view, bin, 'PVI', building, year)
                 && mapBuildingHasDatedTestCompletion(view, bin, 'Category', building, year);
         }
 
         function mapViewHasCompletedTest(view, bin, building, testType) {
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             const normalizedType = normalizeMapCompletedTestType(testType);
             if (normalizedType !== 'PVI' && normalizedType !== 'Category') return false;
             if (mapBuildingHasDatedTestCompletion(view, bin, normalizedType, building, year)) return true;
@@ -18506,7 +18686,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (filterValue === 'in-process') return new Set(Object.keys(view.inProcess || {}).map(String));
             if (filterValue === 'hold') return new Set(Object.keys(view.hold || {}).map(String));
             if (filterValue === 'immediate-attention') {
-                return new Set(getMapImmediateAttentionItems(new Date(), view)
+                return new Set(getMapImmediateAttentionItems(mapToday(), view)
                     .filter(item => !item.viewLevel)
                     .map(item => String(item.bin)));
             }
@@ -18514,18 +18694,18 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const keys = new Set();
                 // Use live remaining-device groups so disregarding one device cannot
                 // drop its whole building from the No Test Yet map.
-                getMapNoTestYetGroups(new Date(), null).forEach(group => {
+                getMapNoTestYetGroups(mapToday(), null).forEach(group => {
                     if (group.bin) keys.add(String(group.bin));
                     if (group.key) keys.add(String(group.key));
                 });
                 return keys;
             }
             if (filterValue === 'no-test-by-june') {
-                return new Set(getMapNoTestByJuneBuildings(new Date(), view).map(item => String(item.bin)));
+                return new Set(getMapNoTestByJuneBuildings(mapToday(), view).map(item => String(item.bin)));
             }
             if (filterValue === 'dob-not-completed') {
                 const keys = new Set();
-                getMapDobNotCompletedBuildings(new Date().getFullYear(), getMapDobNotCompletedTypeFilter(), view).forEach(row => {
+                getMapDobNotCompletedBuildings(mapToday().getFullYear(), getMapDobNotCompletedTypeFilter(), view).forEach(row => {
                     if (row.bin) keys.add(String(row.bin));
                     if (row.key) keys.add(String(row.key));
                 });
@@ -19240,7 +19420,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     .replace(/\.json$/i, '')
                     .replace(/[^\w\-]+/g, '-')
                     .replace(/^-+|-+$/g, '') || 'map-view';
-                XLSX.writeFile(workbook, `${baseName}-map-view-${new Date().toISOString().slice(0, 10)}.xlsx`);
+                XLSX.writeFile(workbook, `${baseName}-map-view-${mapToday().toISOString().slice(0, 10)}.xlsx`);
                 showMapNotification('Map view exported to Excel', '#28a745');
             } catch (error) {
                 console.error('Error exporting map view to Excel:', error);
@@ -19316,6 +19496,7 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory,
         }
 
         async function triggerMapViewLoad() {
+            if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
             if (window.showOpenFilePicker) {
                 try {
                     const [handle] = await window.showOpenFilePicker({
@@ -19757,7 +19938,7 @@ if (entry.annualYear != null && (!Number.isInteger(entry.annualYear) || entry.an
         function restoreMapViewState(view) {
             closeMapHeaderMenus();
 const previous = view.inspectionYear;
-const rolled = partitionInspectionYear(view,new Date().getFullYear());
+const rolled = partitionInspectionYear(view,mapToday().getFullYear());
 mapInspectionYear = view.inspectionYear;
 mapInspectionHistory = view.inspectionHistory;
 inspectionFileId = view.id;
@@ -19777,7 +19958,7 @@ if (rolled) {
             mapInbox.load(view.notifications);
             mapFutureYearView = null;
             mapScheduleYearToRestore = null;
-            setMapSchedulePlanningYear(getMapInspectionCalendarYear(new Date()), { silent: true });
+            setMapSchedulePlanningYear(getMapInspectionCalendarYear(mapToday()), { silent: true });
             if (typeof updateMapFutureYearControls === 'function') updateMapFutureYearControls();
             setMapDeadlines(view.deadlines || {});
             setMapNotes(view.notes || {}, view.notesYear, view.notesByYear);
@@ -21006,8 +21187,8 @@ if (rolled) announceInspectionRollover(view,previous);
         function formatDeviceInfoForPopup(devices) {
             if (!devices || devices.length === 0) return '';
             
-            const currentYear = new Date().getFullYear();
-            const today = new Date();
+            const currentYear = mapToday().getFullYear();
+            const today = mapToday();
             today.setHours(0, 0, 0, 0);
             
             let html = `
@@ -22554,7 +22735,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function getMapSavedTestCompletionForYear(bin, testType, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const entry = getMapCompleted()[bin];
             if (!entry) return { isComplete: false, entry: null, completionDate: null };
             const completionType = normalizeMapCompletedTestType(entry.completionType || entry.testType);
@@ -22601,7 +22782,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function getMapTestCompletionForYear(bin, testType, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const normalizedType = normalizeMapCompletedTestType(testType);
             const facts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), targetYear, bin);
             const isPvi = normalizedType === 'PVI';
@@ -22696,7 +22877,7 @@ if (rolled) announceInspectionRollover(view,previous);
 
         function getMapCompletionRequirementStatus(bin, completionType) {
             const group = getMapGroupForBin(bin);
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             const normalizedType = normalizeMapCompletedTestType(completionType) || 'Full';
             const facts = group ? getMapBuildingCompletionFacts(group, currentYear, bin) : null;
             const requirementsMet = !facts || (normalizedType === 'PVI'
@@ -22815,7 +22996,7 @@ if (rolled) announceInspectionRollover(view,previous);
         // A completion covers the year it happens in. Dates already scheduled for a later
         // year belong to that year's inspection and are never offered as completed dates.
         function getMapCompletionScheduleYearLimit(todayKey) {
-            return Number(String(todayKey || '').slice(0, 4)) || new Date().getFullYear();
+            return Number(String(todayKey || '').slice(0, 4)) || mapToday().getFullYear();
         }
 
         function getMapScheduledDatesReplacedByCompletion(bin, lanes, existing, todayKey) {
@@ -22839,7 +23020,7 @@ if (rolled) announceInspectionRollover(view,previous);
 
         function getMapCompletionDobLaneDates(bin, lane, todayKey) {
             if (typeof getMapDobCompletedTestDateRows !== 'function') return [];
-            const year = Number(String(todayKey || '').slice(0, 4)) || new Date().getFullYear();
+            const year = Number(String(todayKey || '').slice(0, 4)) || mapToday().getFullYear();
             try {
                 return Array.from(new Set(
                     getMapDobCompletedTestDateRows(bin, year)
@@ -22855,7 +23036,7 @@ if (rolled) announceInspectionRollover(view,previous);
         // An unspecified/general date is used only when the test has no date of its own,
         // so one shared date cannot replace a Category or PVI date.
         function getMapDatesAlreadyOnBuilding(bin, lane, existing, todayKey) {
-            const today = todayKey || formatLocalDateInputValue(new Date());
+            const today = todayKey || formatLocalDateInputValue(mapToday());
             const scheduled = getMapCompletionLaneScheduledDates(bin, lane, existing, today);
             if (scheduled.length) return scheduled;
             const dobDates = getMapCompletionDobLaneDates(bin, lane, today);
@@ -22871,7 +23052,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function getMapCompletionDefaultDates(bin, lane, existing, todayKey) {
-            const today = todayKey || formatLocalDateInputValue(new Date());
+            const today = todayKey || formatLocalDateInputValue(mapToday());
             const dobDates = getMapCompletionDobLaneDates(bin, lane, today);
             const scheduled = getMapCompletionLaneScheduledDates(bin, lane, existing, today);
             // A date DOB verified for this test is the date that stays. A manual or
@@ -22892,7 +23073,7 @@ if (rolled) announceInspectionRollover(view,previous);
 
         // DOB-verified dates always remain. A different manual date, including today, cannot replace them.
         function applyDobVerifiedCompletionDates(bin, completedDates, todayKey) {
-            const today = todayKey || formatLocalDateInputValue(new Date());
+            const today = todayKey || formatLocalDateInputValue(mapToday());
             let changed = false;
             ['pvi', 'category'].forEach(lane => {
                 const dobDates = getMapCompletionDobLaneDates(bin, lane, today);
@@ -22936,7 +23117,7 @@ if (rolled) announceInspectionRollover(view,previous);
         // One date box is shared by every selected building. Use the scheduled date when
         // the selection agrees, and leave the box empty when the scheduled dates differ.
         function getMapSelectCompletionDefaultDates(bins, lane, todayKey) {
-            const today = todayKey || formatLocalDateInputValue(new Date());
+            const today = todayKey || formatLocalDateInputValue(mapToday());
             const keys = (Array.isArray(bins) ? bins : [bins]).map(value => String(value || '').trim()).filter(Boolean);
             if (!keys.length) return [today];
             const perBuilding = keys.map(bin => {
@@ -22954,7 +23135,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function getMapSelectCompletionPrefillNote(bins, todayKey) {
-            const today = todayKey || formatLocalDateInputValue(new Date());
+            const today = todayKey || formatLocalDateInputValue(mapToday());
             const lanes = ['pvi', 'category'].map(lane => getMapSelectCompletionDefaultDates(bins, lane, today));
             if (lanes.some(dates => dates.length === 1 && dates[0] === '')) {
                 return 'These buildings have different scheduled dates. Enter the completed date to save on each one.';
@@ -23120,7 +23301,7 @@ if (rolled) announceInspectionRollover(view,previous);
             const preliminaryLatest = getMapLatestCompletedDate(opts.completedDates);
             const completionYear = preliminaryLatest
                 ? mapScheduleDateYear(preliminaryLatest)
-                : (opts.timestamp ? new Date(Number(opts.timestamp)).getFullYear() : new Date().getFullYear());
+                : (opts.timestamp ? new Date(Number(opts.timestamp)).getFullYear() : mapToday().getFullYear());
             const capturePvi = clearAllScheduled || completionType === 'PVI' || completionType === 'Full' || completionType === 'Legacy';
             const captureCategory = clearAllScheduled || completionType === 'Category' || completionType === 'Full' || completionType === 'Legacy';
             // Unspecified/legacy dates have no type — capture (and clear) them with any completion
@@ -23156,7 +23337,7 @@ if (rolled) announceInspectionRollover(view,previous);
                 });
             }
             if (hasProvidedCompletedDates) {
-                const todayKey = formatLocalDateInputValue(new Date());
+                const todayKey = formatLocalDateInputValue(mapToday());
                 const previouslySaved = normalizeMapCompletedDatesRecord(existing.completedDates);
                 const preservedLane = lane => previouslySaved[lane].includes(todayKey)
                     ? []
@@ -23174,7 +23355,7 @@ if (rolled) announceInspectionRollover(view,previous);
             const filingActualDates = normalizeMapCompletedDatesRecord(existing.filingActualDates || existing.completedDates);
             for (const lane of ['pvi','category']) {
                 if (providedCompletedDates[lane].length) {
-                    const locked = new Set(getMapCompletionDobLaneDates(bin,lane,formatLocalDateInputValue(new Date())));
+                    const locked = new Set(getMapCompletionDobLaneDates(bin,lane,formatLocalDateInputValue(mapToday())));
                     filingActualDates[lane] = providedCompletedDates[lane].filter(d => !locked.has(d));
                 }
                 filingActualDates[lane] = filingActualDates[lane].filter(d => completedDates[lane].includes(d));
@@ -23235,7 +23416,7 @@ if (rolled) announceInspectionRollover(view,previous);
             }
 
             const group = getMapGroupForBin(bin);
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             if (mapDobGroupHasCurrentYearCompletion(group, currentYear, bin)) {
                 const testType = 'Full';
                 const result = saveMapCompletedEntry(bin, {
@@ -23389,8 +23570,8 @@ if (rolled) announceInspectionRollover(view,previous);
             if (existingOverlay) existingOverlay.remove();
             const existing = isBulk ? {} : (getMapCompleted()[bin] || {});
             const address = isBulk ? '' : (opts.address || existing.address || getMapBuildingAddressForBin(bin));
-            const todayKey = formatLocalDateInputValue(new Date());
-            const currentYear = new Date().getFullYear();
+            const todayKey = formatLocalDateInputValue(mapToday());
+            const currentYear = mapToday().getFullYear();
             const completionFacts = isBulk ? null : getMapBuildingCompletionFacts(getMapGroupForBin(bin), currentYear, bin);
             const currentTestType = isBulk
                 ? ''
@@ -23548,7 +23729,7 @@ if (rolled) announceInspectionRollover(view,previous);
         // move into mapNotesByYear and any notes already written for the new year
         // (for example on the advance-year map) become the current notes.
         function rollMapNotesToCurrentYear() {
-            const current = new Date().getFullYear();
+            const current = mapToday().getFullYear();
             if (mapNotesYear === current) return;
             if (Object.keys(mapNotes).length) {
                 mapNotesByYear[mapNotesYear] = { ...(mapNotesByYear[mapNotesYear] || {}), ...mapNotes };
@@ -23560,7 +23741,7 @@ mapNotes = {...mapNotes,...mapNotesByYear[current]};
 
         function setMapNotes(notes, year, notesByYear) {
             mapNotes = notes && typeof notes === 'object' ? notes : {};
-            mapNotesYear = Number.isInteger(Number(year)) && Number(year) > 0 ? Number(year) : new Date().getFullYear();
+            mapNotesYear = Number.isInteger(Number(year)) && Number(year) > 0 ? Number(year) : mapToday().getFullYear();
             mapNotesByYear = normalizeMapNotesByYear(notesByYear);
             rollMapNotesToCurrentYear();
         }
@@ -25471,7 +25652,7 @@ mapNotes = {...mapNotes,...mapNotesByYear[current]};
 
         function getMapDeadlineDueState(dateStr) {
             const date = String(dateStr || '');
-            const todayKey = formatLocalDateInputValue(new Date());
+            const todayKey = formatLocalDateInputValue(mapToday());
             const isToday = date === todayKey;
             const isMissed = !!(date && date < todayKey);
             const isPast = isToday || isMissed;
@@ -25764,7 +25945,7 @@ mapNotes = {...mapNotes,...mapNotesByYear[current]};
         function setMapTestBypasses(kind, bypasses) {
             const incoming = normalizeImportedTestBypasses(bypasses || {}, getMapTestBypassConfig(kind).label);
             const merged = mergeMapTestBypassStores(kind, readPersistentMapTestBypasses(kind), incoming);
-for (const [key,item] of Object.entries(merged)) if (item.annualYear && Number(item.annualYear)<new Date().getFullYear()) delete merged[key];
+for (const [key,item] of Object.entries(merged)) if (item.annualYear && Number(item.annualYear)<mapToday().getFullYear()) delete merged[key];
             writePersistentMapTestBypasses(kind, merged);
 
             const currentKeys = getCurrentMapTestBypassKeys();
@@ -25882,7 +26063,7 @@ for (const [key,item] of Object.entries(merged)) if (item.annualYear && Number(i
             }
             if (!bin || !num) return false;
             const entry = getMapDeviceTestBypass(kind, bin, num);
-return mapBypassApplies(entry,new Date().getFullYear());
+return mapBypassApplies(entry,mapToday().getFullYear());
         }
 
         function isMapDeviceCat5Bypassed(binOrDevice, deviceNumber, binHint) {
@@ -26015,7 +26196,7 @@ annualYear: opts.annualYear === undefined ? existing.annualYear || null : opts.a
             } else {
                 const noteEl = document.getElementById(mapTestBypassNoteElementId(kind, bin, num));
                 const note = noteEl ? String(noteEl.value || '').trim() : getMapDeviceTestBypassNote(kind, bin, num);
-                setMapDeviceTestBypass(kind, bin, num, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? new Date().getFullYear() : null });
+                setMapDeviceTestBypass(kind, bin, num, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? mapToday().getFullYear() : null });
                 addMapActivity('Bypassed ' + config.label + ' requirement', {
                     type: config.label,
                     bin,
@@ -26036,7 +26217,7 @@ showMapNotification(config.label+' bypass saved for '+num,'#4CAF50');
             const noteEl = document.getElementById(mapTestBypassNoteElementId(kind, bin, deviceNumber));
             const note = noteEl ? String(noteEl.value || '').trim() : '';
             const wasBypassed = isMapDeviceTestBypassed(kind, bin, deviceNumber);
-            setMapDeviceTestBypass(kind, bin, deviceNumber, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? new Date().getFullYear() : null });
+            setMapDeviceTestBypass(kind, bin, deviceNumber, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? mapToday().getFullYear() : null });
             addMapActivity(wasBypassed ? ('Updated ' + config.label + ' bypass note') : ('Bypassed ' + config.label + ' with note'), {
                 type: config.label,
                 bin,
@@ -26085,7 +26266,7 @@ showMapNotification(config.label+' bypass settings saved','#4CAF50');
                                     <div style="min-width:0;flex:1;font-size:11px;opacity:0.75;line-height:1.35;">
                                         <div style="font-size:13px;font-weight:700;color:${bypassed ? '#4CAF50' : '#ff9800'};margin-bottom:4px;">${bypassed ? '✓ ' + label + ' Bypassed' : label}</div>
                                         ${escapeMapSuggestionHtml(opts.explanation || '')}
-<label style="display:block;margin-top:6px">Duration <select id="${noteId}_scope" onclick="event.stopPropagation()"><option value="permanent">Permanent</option><option value="annual" ${getMapDeviceTestBypass(opts.kind,opts.bin,opts.deviceNumber)?.annualYear ? "selected" : ""}>Annual · ${new Date().getFullYear()} only</option></select></label>
+<label style="display:block;margin-top:6px">Duration <select id="${noteId}_scope" onclick="event.stopPropagation()"><option value="permanent">Permanent</option><option value="annual" ${getMapDeviceTestBypass(opts.kind,opts.bin,opts.deviceNumber)?.annualYear ? "selected" : ""}>Annual · ${mapToday().getFullYear()} only</option></select></label>
                                     </div>
                                     <button type="button"
                                             onclick="event.stopPropagation(); toggleMapDeviceTestBypass('${kindJs}', '${binJs}', '${numJs}')"
@@ -27273,7 +27454,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                 display: flex; align-items: center; justify-content: center;
             `;
 
-            const today = formatLocalDateInputValue(new Date());
+            const today = formatLocalDateInputValue(mapToday());
 
             overlay.innerHTML = `
                 <div style="background: var(--card-bg, #1e1e2e); border-radius: 12px; padding: 24px; min-width: 300px; max-width: 400px; box-shadow: 0 8px 32px rgba(0,0,0,0.4); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
@@ -27879,7 +28060,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         function isMapScheduleDateUpcoming(dateStr) {
             if (!dateStr) return false;
             // YYYY-MM-DD compares correctly as strings; treat today as still upcoming.
-            return String(dateStr) >= formatLocalDateInputValue(new Date());
+            return String(dateStr) >= formatLocalDateInputValue(mapToday());
         }
 
         function getUpcomingTestDatesForBin(bin, type) {
@@ -27898,7 +28079,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function getMapDobCompletedTestDateRows(bin, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const group = getMapGroupForBin(bin);
             const completionFacts = getMapBuildingCompletionFacts(group, targetYear, bin);
             const deviceFacts = Array.isArray(completionFacts.deviceFacts) ? completionFacts.deviceFacts : [];
@@ -27966,7 +28147,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function getMapTestRequirementCounts(bin, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const group = getMapGroupForBin(bin);
             const facts = getMapBuildingCompletionFacts(group, targetYear, bin);
             const deviceFacts = Array.isArray(facts.deviceFacts) ? facts.deviceFacts : [];
@@ -27989,7 +28170,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function getMapCategoryCompletionStatus(bin, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const group = getMapGroupForBin(bin);
             const facts = getMapBuildingCompletionFacts(group, targetYear, bin);
             const deviceFacts = Array.isArray(facts.deviceFacts) ? facts.deviceFacts : [];
@@ -28175,14 +28356,14 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
 
         function mapDobHasCompletedTestDate(bin, type, dateStr) {
             const normalizedType = normalizeMapScheduleType(type);
-            const year = /^\d{4}/.test(String(dateStr || '')) ? Number(String(dateStr).slice(0, 4)) : new Date().getFullYear();
+            const year = /^\d{4}/.test(String(dateStr || '')) ? Number(String(dateStr).slice(0, 4)) : mapToday().getFullYear();
             return getMapDobCompletedTestDateRows(bin, year).some(row => row.type === normalizedType && row.date === dateStr);
         }
 
         function reconcileMapScheduledDatesWithDob(bin) {
             if (!mapTestDates[bin]) return 0;
             const record = normalizeMapScheduleRecord(mapTestDates[bin]);
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             const completionFacts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), currentYear, bin);
             let removedCount = 0;
             if (completionFacts.pviComplete) {
@@ -28338,7 +28519,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function mapBuildingHasDobInspectionForYear(bin, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const group = getMapGroupForBin(bin);
             const devices = group && Array.isArray(group.devices)
                 ? group.devices.filter(mapDobDeviceIsActiveForCompletion)
@@ -28448,7 +28629,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         function getMapCategoryScheduleRules(bin, scheduledYear) {
             const group = getMapGroupForBin(bin);
             const devices = group && Array.isArray(group.devices) ? group.devices.filter(mapDobDeviceIsActiveForCompletion) : [];
-            const targetYear = Number(scheduledYear) || new Date().getFullYear();
+            const targetYear = Number(scheduledYear) || mapToday().getFullYear();
             const categoryCompletion = getMapTestCompletionForYear(bin, 'Category', targetYear);
             const categoryCompleteForYear = categoryCompletion.isComplete;
             let earliestAllowed = null;
@@ -28763,8 +28944,8 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const address = group.address || group.label || reportBin || 'Custom location';
             const devices = group.devices || [];
             const activeDeviceCount = countMapJobDevices(devices);
-            const currentYear = new Date().getFullYear();
-            const today = new Date(); today.setHours(0,0,0,0);
+            const currentYear = mapToday().getFullYear();
+            const today = mapToday(); today.setHours(0,0,0,0);
             const binLabel = reportBin ? (`BIN ${reportBin}`) : 'Additional location';
             const binForJs = String(reportBin || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
@@ -29514,13 +29695,13 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         const MAP_SCHEDULE_FUTURE_YEARS = 5;
 
         function getMapInspectionCalendarYear(date) {
-            const value = date instanceof Date ? date : new Date();
+            const value = date instanceof Date ? date : mapToday();
             const year = value.getFullYear();
-            return Number.isInteger(year) ? year : new Date().getFullYear();
+            return Number.isInteger(year) ? year : mapToday().getFullYear();
         }
 
         function getMapScheduleYearChoices(now) {
-            const current = getMapInspectionCalendarYear(now || new Date());
+            const current = getMapInspectionCalendarYear(now || mapToday());
             const years = new Set();
             for (let offset = 0; offset <= MAP_SCHEDULE_FUTURE_YEARS; offset++) years.add(current + offset);
             const stored = typeof getMapTestDates === 'function' ? getMapTestDates() : null;
@@ -29544,7 +29725,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const choices = getMapScheduleYearChoices();
             const selected = Number(mapSchedulePlanningYear);
             if (choices.some(choice => choice.year === selected)) return selected;
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             if (choices.some(choice => choice.year === current)) return current;
             return choices[0].year;
         }
@@ -29580,7 +29761,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                 badge.style.display = 'none';
                 return;
             }
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             const year = getMapSchedulePlanningYear();
             if (year === current) {
                 badge.style.display = 'none';
@@ -29595,7 +29776,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
 
         function resetMapSchedulePlanningYearToCurrent() {
             mapScheduleYearToRestore = null;
-            setMapSchedulePlanningYear(getMapInspectionCalendarYear(new Date()));
+            setMapSchedulePlanningYear(getMapInspectionCalendarYear(mapToday()));
         }
 
         // The year picked inside a schedule window lasts only while a window is open.
@@ -29630,7 +29811,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
 
         function defaultMapScheduleDateForYear(year, earliest) {
             const bounds = mapScheduleYearBounds(year);
-            const today = formatLocalDateInputValue(new Date());
+            const today = formatLocalDateInputValue(mapToday());
             let candidate = today >= bounds.min && today <= bounds.max ? today : bounds.min;
             if (earliest instanceof Date && !isNaN(earliest.getTime())) {
                 const earliestKey = formatLocalDateInputValue(earliest);
@@ -29664,7 +29845,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const previous = mapSchedulePlanningYear;
             const numeric = Number(year);
             const choices = getMapScheduleYearChoices();
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             const fallback = choices.some(choice => choice.year === current) ? current : choices[0].year;
             mapSchedulePlanningYear = choices.some(choice => choice.year === numeric) ? numeric : fallback;
             syncMapScheduleYearControls();
@@ -29691,14 +29872,14 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         let mapFutureYearView = null;
 
         function getMapDisplayedCalendarYear() {
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             const year = Number(mapFutureYearView);
             if (Number.isInteger(year) && year > current && year <= current + MAP_SCHEDULE_FUTURE_YEARS) return year;
             return current;
         }
 
         function isMapFutureYearView() {
-            return getMapDisplayedCalendarYear() !== getMapInspectionCalendarYear(new Date());
+            return getMapDisplayedCalendarYear() !== getMapInspectionCalendarYear(mapToday());
         }
 
         // A completion saved for this year does not count on the next-year map.
@@ -29720,7 +29901,7 @@ return list.filter(date => mapScheduleDateYear(date) === getMapDisplayedCalendar
         }
 
         function updateMapFutureYearControls() {
-            const nextYear = getMapInspectionCalendarYear(new Date()) + 1;
+            const nextYear = getMapInspectionCalendarYear(mapToday()) + 1;
             const on = isMapFutureYearView();
             const shown = on ? getMapDisplayedCalendarYear() : nextYear;
             const button = document.getElementById('mapFutureYearButton');
@@ -29746,7 +29927,7 @@ return list.filter(date => mapScheduleDateYear(date) === getMapDisplayedCalendar
         }
 
         function toggleMapFutureYearView(force) {
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             const turnOn = typeof force === 'boolean' ? force : !isMapFutureYearView();
             mapFutureYearView = turnOn ? current + 1 : null;
             mapScheduleYearToRestore = null;
@@ -29757,7 +29938,7 @@ return list.filter(date => mapScheduleDateYear(date) === getMapDisplayedCalendar
         }
 
         function filterMapScheduleDatesThroughThisYear(dates) {
-return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear());
+return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear());
         }
 
         function onMapScheduleYearChange(value) {
@@ -29785,7 +29966,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapScheduleYearBannerHtml(year) {
-            const current = getMapInspectionCalendarYear(new Date());
+            const current = getMapInspectionCalendarYear(mapToday());
             const futureNote = Number(year) > current ? ' (future year)' : '';
             return `Adding dates for <strong>${year}</strong> inspections${futureNote}. Change Scheduling year, or pick a date in another year and it switches automatically. These dates are saved when you save the map file.`;
         }
@@ -31335,7 +31516,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
                 display: flex; align-items: center; justify-content: center;
             `;
 
-            const defaultCompletionDate = dateStr || formatLocalDateInputValue(new Date());
+            const defaultCompletionDate = dateStr || formatLocalDateInputValue(mapToday());
             const normalizedScheduledType = normalizeMapScheduleType(scheduledType);
             const defaultCompletionType = normalizedScheduledType === 'category' ? 'Category' : normalizedScheduledType === 'pvi' ? 'PVI' : 'Full';
 
@@ -31366,7 +31547,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             document.getElementById('confirmTestNo').addEventListener('click', () => overlay.remove());
 
             const existingCompletion = getMapCompleted()[bin] || {};
-            const todayKey = formatLocalDateInputValue(new Date());
+            const todayKey = formatLocalDateInputValue(mapToday());
             const completionTypeInput = document.getElementById('confirmTestCompletionType');
             const datesEditor = bindMapCompletionDatesEditor(document.getElementById('confirmTestDatesEditor'), {
                 completionType: defaultCompletionType,
@@ -31443,7 +31624,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         function setTestDatesDayFilterToday() {
             const dayFilterEl = document.getElementById('testDatesDayFilter');
             if (!dayFilterEl) return;
-            dayFilterEl.value = formatLocalDateInputValue(new Date());
+            dayFilterEl.value = formatLocalDateInputValue(mapToday());
             updateTestDatesPanel();
         }
 
@@ -31479,7 +31660,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
                 : 'all';
             const selectedDay = getSelectedTestDatesDayFilter();
             const dayStatusEl = document.getElementById('testDatesDayFilterStatus');
-            const today = new Date();
+            const today = mapToday();
             today.setHours(0, 0, 0, 0);
 
             function rowsForBin(bin) {
@@ -31801,7 +31982,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapImmediateAttentionItems(referenceDate, sourceView) {
-            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : new Date();
+            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : mapToday();
             today.setHours(0, 0, 0, 0);
             const year = today.getFullYear();
             const midpoint = new Date(year, 6, 1);
@@ -31983,7 +32164,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const summaryEl = document.getElementById('immediateAttentionSummary');
             const filterEl = document.getElementById('immediateAttentionTypeFilter');
             const selectedType = filterEl ? filterEl.value : 'all';
-            const today = new Date();
+            const today = mapToday();
             today.setHours(0, 0, 0, 0);
             const year = today.getFullYear();
             const allItems = getMapImmediateAttentionItems(today);
@@ -32188,19 +32369,19 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         const MAP_NO_TEST_BY_JUNE_COLOR = '#8B0000';
 
         function getMapJuneDeadlineDate(year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             return new Date(targetYear, 5, 1); // June 1
         }
 
         function mapIsNoTestByJuneHighlightActive(referenceDate) {
-            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : new Date();
+            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : mapToday();
             today.setHours(0, 0, 0, 0);
             return today.getTime() >= getMapJuneDeadlineDate(today.getFullYear()).getTime();
         }
 
         function mapBuildingHasAnyPerformedTestThisYear(bin, year, group) {
             const key = String(bin || '').trim();
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const binGroup = group || getMapGroupForBin(key);
             const devices = binGroup && Array.isArray(binGroup.devices) ? binGroup.devices : [];
             const hasDobTest = devices.some(device => {
@@ -32222,7 +32403,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function mapBuildingMissedJuneTestDeadline(bin, referenceDate, group) {
-            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : new Date();
+            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : mapToday();
             today.setHours(0, 0, 0, 0);
             const year = today.getFullYear();
             const key = String(bin || '').trim();
@@ -32246,7 +32427,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapNoTestByJuneDisregardKey(bin, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             return String(bin || '').trim() + '::' + String(targetYear);
         }
 
@@ -32263,7 +32444,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapNoTestByJuneDisregardedBuildings(referenceDate, sourceView) {
-            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : new Date();
+            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : mapToday();
             const year = today.getFullYear();
             const view = sourceView || null;
             const store = getMapNoTestByJuneDisregarded(view);
@@ -32291,7 +32472,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const keyBin = String(bin || '').trim();
             if (!keyBin) return null;
             const opts = options || {};
-            const year = Number(opts.year) || new Date().getFullYear();
+            const year = Number(opts.year) || mapToday().getFullYear();
             const key = getMapNoTestByJuneDisregardKey(keyBin, year);
             const existing = getMapNoTestByJuneDisregardEntry(keyBin, year) || {};
             const note = opts.note !== undefined ? String(opts.note || '').trim() : (existing.note || '');
@@ -32340,7 +32521,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const opts = options || {};
             const keyBin = String(bin || '').trim();
             if (!keyBin) return;
-            const year = Number(opts.year) || new Date().getFullYear();
+            const year = Number(opts.year) || mapToday().getFullYear();
             const existing = getMapNoTestByJuneDisregardEntry(keyBin, year) || {};
             const group = getMapGroupForBin(keyBin) || {};
             const address = opts.address || existing.address || group.address || ('BIN ' + keyBin);
@@ -32408,14 +32589,14 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             addMapActivity('Restored No Test by June building', {
                 type: 'No Test by June',
                 bin: keyBin,
-                details: 'Removed disregard for ' + (year || new Date().getFullYear())
+                details: 'Removed disregard for ' + (year || mapToday().getFullYear())
             });
             showMapNotification('Building restored to No Test by June', '#8B0000');
             refreshMapAfterNoTestByJuneDisregardChange();
         }
 
         function getMapNoTestByJuneBuildings(referenceDate, sourceView) {
-            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : new Date();
+            const today = referenceDate instanceof Date ? new Date(referenceDate.getTime()) : mapToday();
             today.setHours(0, 0, 0, 0);
             const year = today.getFullYear();
             const view = sourceView || null;
@@ -32465,7 +32646,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
 
         function startOfMapLocalDay(value) {
             const timestamp = value && typeof value.getTime === 'function' ? value.getTime() : NaN;
-            const date = Number.isFinite(timestamp) ? new Date(timestamp) : new Date();
+            const date = Number.isFinite(timestamp) ? new Date(timestamp) : mapToday();
             date.setHours(0, 0, 0, 0);
             return date;
         }
@@ -32534,8 +32715,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapNoTestYetDeviceRows(bin, devices, year, sourceView, extraLocation) {
-            const targetYear = Number(year) || new Date().getFullYear();
-            const windowInfo = getMapBothTestsWindow(new Date());
+            const targetYear = Number(year) || mapToday().getFullYear();
+            const windowInfo = getMapBothTestsWindow(mapToday());
             const locationKeys = getMapNoTestYetLocationKeys(bin, extraLocation);
             return (Array.isArray(devices) ? devices : []).map(device => {
                 if (device && device.map_not_applicable) return null;
@@ -32639,7 +32820,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         }
 
         function getMapNoTestYetDisregardKey(locationKey, deviceNumber, year) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const device = getMapNoTestYetDeviceNumber(deviceNumber);
             return String(locationKey || '').trim() + '::' + device + '::' + String(targetYear);
         }
@@ -32653,7 +32834,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
                 const entry = store[getMapNoTestYetDisregardKey(keys[i], device, year)];
                 if (entry && typeof entry === 'object') return entry;
             }
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const location = String(locationKey || '').trim();
             return Object.values(store).find(entry =>
                 entry && typeof entry === 'object' &&
@@ -32717,7 +32898,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const device = getMapNoTestYetDeviceNumber(deviceNumber);
             if (!keyLoc || !device) return null;
             const opts = options || {};
-            const year = Number(opts.year) || new Date().getFullYear();
+            const year = Number(opts.year) || mapToday().getFullYear();
             const key = getMapNoTestYetDisregardKey(keyLoc, device, year);
             const existing = getMapNoTestYetDisregardEntry(keyLoc, device, year) || {};
             const note = opts.note !== undefined ? String(opts.note || '').trim() : (existing.note || '');
@@ -32752,7 +32933,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
 
         function mapLocationHasRemainingNoTestYetDevices(locationKey, devices, sourceView, extraLocation) {
             const key = String(locationKey || '').trim();
-            const rows = getMapNoTestYetDeviceRows(key, devices, new Date().getFullYear(), sourceView, extraLocation);
+            const rows = getMapNoTestYetDeviceRows(key, devices, mapToday().getFullYear(), sourceView, extraLocation);
             return rows.length > 0;
         }
 
@@ -32833,7 +33014,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const keyLoc = String(locationKey || '').trim();
             const device = String(deviceNumber || '').trim();
             if (!keyLoc || !device) return;
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const existing = getMapNoTestYetDisregardEntry(keyLoc, device, targetYear) || {};
             const group = findMapNoTestYetSourceGroup(keyLoc) || {};
             const address = existing.address || group.address || (isMapBinStoreKey(keyLoc) ? ('BIN ' + keyLoc) : 'Custom location');
@@ -32905,7 +33086,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             addMapActivity('Restored No Test Yet device', {
                 type: 'No Test Yet',
                 bin: keyLoc,
-                details: 'Removed disregard for ' + device + ' in ' + (year || new Date().getFullYear())
+                details: 'Removed disregard for ' + device + ' in ' + (year || mapToday().getFullYear())
             });
             showMapNotification('Device restored to No Test Yet', MAP_NO_TEST_YET_COLOR);
             refreshMapAfterNoTestYetDisregardChange(keyLoc);
@@ -33161,7 +33342,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
                 listEl.innerHTML = '<div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No disregarded devices</div>';
                 return;
             }
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             listEl.innerHTML = groups.map(item => {
                 const addrEsc = String(item.address || '').replace(/"/g, '&quot;');
                 const locationJs = escapeMapNoTestYetJsString(item.locationKey);
@@ -33447,7 +33628,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
             const statusEl = document.getElementById('noTestByJuneStatus');
             if (!listEl) return;
 
-            const today = new Date();
+            const today = mapToday();
             today.setHours(0, 0, 0, 0);
             const year = today.getFullYear();
             const highlightActive = mapIsNoTestByJuneHighlightActive(today);
@@ -33556,7 +33737,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
                 listEl.innerHTML = '<div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No disregarded buildings</div>';
                 return;
             }
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             listEl.innerHTML = groups.map(item => {
                 const addrEsc = String(item.address || '').replace(/"/g, '&quot;');
                 const noteHtml = item.note
@@ -34297,7 +34478,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
         function refreshMapDateCalculatorSummary() {
             const ninetyDayEl = document.getElementById('mapNinetyDayStart');
             const tenDaysEl = document.getElementById('mapTenDaysAfter');
-            const today = new Date();
+            const today = mapToday();
             const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
 
             if (ninetyDayEl) {
@@ -34828,7 +35009,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===new Date().getFullYear()
 
         function getSelectedMapCategory5Year() {
             const select = document.getElementById('mapCategory5YearSelect');
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             if (!select || !select.value) return currentYear;
             const year = parseInt(select.value, 10);
             return (!year || isNaN(year)) ? currentYear : year;
@@ -35204,7 +35385,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function populateMapCategory5YearSelect() {
             const select = document.getElementById('mapCategory5YearSelect');
             if (!select) return;
-            const currentYear = new Date().getFullYear();
+            const currentYear = mapToday().getFullYear();
             const previousValue = select.value ? parseInt(select.value, 10) : currentYear;
             const years = [];
             for (let y = currentYear; y <= currentYear + 10; y++) years.push(y);
@@ -35250,7 +35431,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         : 'Load map buildings to see CAT 5 requirements';
                     listEl.innerHTML = '<div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">' + emptyMsg + '</div>';
                 } else {
-                    const currentYear = new Date().getFullYear();
+                    const currentYear = mapToday().getFullYear();
                     listEl.innerHTML = groups.map(group => {
                         const addrEsc = (group.address || '').replace(/"/g, '&quot;');
                         const deviceFilterText = group.devices.map(d => d.number + ' ' + d.type).join(' ');
@@ -35409,7 +35590,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function getMapDobNotCompletedBuildings(year, filter, sourceView, markedFilter) {
-            const targetYear = Number(year) || new Date().getFullYear();
+            const targetYear = Number(year) || mapToday().getFullYear();
             const typeFilter = filter || 'all';
             const marked = markedFilter == null || markedFilter === ''
                 ? getMapDobNotCompletedMarkedFilter()
@@ -35492,7 +35673,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const statusEl = document.getElementById('dobNotCompletedStatus');
             if (!listEl) return;
 
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             const filter = getMapDobNotCompletedTypeFilter();
             const markedFilter = getMapDobNotCompletedMarkedFilter();
             const rows = getMapDobNotCompletedBuildings(year, filter, null, markedFilter);
@@ -35673,7 +35854,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function toggleMapDobNotCompletedShowOnMap() {
-            const rows = getMapDobNotCompletedBuildings(new Date().getFullYear(), getMapDobNotCompletedTypeFilter());
+            const rows = getMapDobNotCompletedBuildings(mapToday().getFullYear(), getMapDobNotCompletedTypeFilter());
             if (rows.length === 0) {
                 showMapNotification(
                     `${getMapDobNotCompletedMarkedEmptyLead(getMapDobNotCompletedMarkedFilter())} missing a DOB completion for this year`,
@@ -35712,7 +35893,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function getMapDobNotCompletedDevicesByBuilding(options) {
             const opts = options || {};
-            const rows = getMapDobNotCompletedBuildings(new Date().getFullYear(), getMapDobNotCompletedTypeFilter());
+            const rows = getMapDobNotCompletedBuildings(mapToday().getFullYear(), getMapDobNotCompletedTypeFilter());
             const locationKey = String(opts.locationKey || '').trim();
             const selected = locationKey
                 ? rows.filter(row => String(row.key || '') === locationKey || String(row.bin || '') === locationKey)
@@ -35804,7 +35985,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function getMapReviewBuildings(year) {
-            const reviewYear = Number(year) || new Date().getFullYear();
+            const reviewYear = Number(year) || mapToday().getFullYear();
             const completed = getMapCompleted();
             const rows = [];
             Object.entries(completed || {}).forEach(([bin, data]) => {
@@ -35843,7 +36024,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const statusEl = document.getElementById('mapReviewStatus');
             if (!listEl) return;
 
-            const year = new Date().getFullYear();
+            const year = mapToday().getFullYear();
             const rows = getMapReviewBuildings(year);
             const deviceCount = rows.reduce((sum, row) => sum + row.deviceCount, 0);
             const hasMapData = !!(window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups);
@@ -36183,7 +36364,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         var completedTestType = normalizeMapCompletedTestType(data && data.testType);
                         var completedScopeColor = getMapCompletionColor(completedTestType);
                         var completedSource = data && data.source ? String(data.source) : '';
-                        var completionFacts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), new Date().getFullYear(), bin);
+                        var completionFacts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), mapToday().getFullYear(), bin);
                         var allRequiredTestsCompleted = completionFacts.fullyComplete;
                         var testLabel = 'Completion:';
                         var testLabelColor = completedTestType === 'Full' ? '#27ae60' : completedTestType === 'Category' ? '#9b59b6' : '#1a73e8';
@@ -36561,6 +36742,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             // Add event listener to close modal on ESC key
             const handleEscKey = (e) => {
                 if (e.key !== 'Escape' || modal.style.display !== 'flex') return;
+            if (document.querySelector('#inspectionYearsDialog[open],#inspectionMapViewer[open]')) return;
                 if (document.querySelector('.map-filter-editor[open]')) return;
                 const openMenu = document.querySelector('#mapLocationsButton[aria-expanded="true"], .map-dob-menu > button[aria-expanded="true"]');
                 if (openMenu) {
@@ -36614,11 +36796,17 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
             // Small delay to ensure modal is visible before initializing map
             setTimeout(() => {
-                initBuildingMap(deviceData.binGroups);
+                try { initBuildingMap(deviceData.binGroups); }
+                catch (error) {
+                    if (!historicalMapYear) throw error;
+                    console.warn('Archived map could not initialize',error);
+                    window.frameElement?.onLoadError?.();
+                }
             }, 100);
         }
 
         function closeBuildingMap() {
+            if (historicalMapYear) return window.frameElement?.onMapClose?.();
             document.getElementById('vtPlan')?.close();
             document.getElementById('vtInbox')?.close();
             closeMapHeaderMenus();
@@ -37010,6 +37198,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         let _mapIsMinimized = false;
 
         function minimizeMap() {
+            if (historicalMapYear) return;
             closeMapHeaderMenus();
             if (_mapFullscreen) return; // minimize only available in windowed mode
             const modal = document.getElementById('buildingMapModal');
@@ -37534,7 +37723,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         // A date scheduled for a later year than every deadline on the building does not meet one.
         function getMapDeadlineRelevantScheduleDates(bin) {
             const deadlineYears = getMapDeadlinesForBin(bin).map(entry => mapScheduleDateYear(entry.date));
-            const limit = Math.max(getMapInspectionCalendarYear(new Date()), ...deadlineYears);
+            const limit = Math.max(getMapInspectionCalendarYear(mapToday()), ...deadlineYears);
             return mapScheduleDatesThroughYear(getTestDatesForBin(bin), limit);
         }
 
@@ -37565,9 +37754,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function getMapDashboardStats() {
-            const year = new Date().getFullYear();
-            const todayKey = formatLocalDateInputValue(new Date());
-            const upcomingEnd = new Date();
+            const year = mapToday().getFullYear();
+            const todayKey = formatLocalDateInputValue(mapToday());
+            const upcomingEnd = mapToday();
             upcomingEnd.setDate(upcomingEnd.getDate() + MAP_DASHBOARD_UPCOMING_DAYS);
             const upcomingEndKey = formatLocalDateInputValue(upcomingEnd);
             const binGroups = (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) || {};
@@ -37760,7 +37949,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             }
             const stats = getMapDashboardStats();
             if (subtitle) {
-                const todayLabel = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+                const todayLabel = mapToday().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
                 subtitle.textContent = `${stats.year} testing overview · ${todayLabel}`;
             }
 
@@ -37789,7 +37978,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             }).join('');
 
             const maxMonth = Math.max(1, ...stats.scheduleByMonth.map(m => m.pvi + m.category + m.general));
-            const currentMonth = new Date().getMonth();
+            const currentMonth = mapToday().getMonth();
             const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
             const months = stats.scheduleByMonth.map((m, index) => {
                 const total = m.pvi + m.category + m.general;
@@ -38166,7 +38355,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 markerColor = '#e67e22'; // Orange - in process
             } else if (isHold) {
                 markerColor = '#607d8b'; // Blue-gray - on hold
-            } else if (building.missedJuneTestDeadline && mapIsNoTestByJuneHighlightActive() && !isMapNoTestByJuneDisregarded(building.bin, building.calendarYear || new Date().getFullYear())) {
+            } else if (building.missedJuneTestDeadline && mapIsNoTestByJuneHighlightActive() && !isMapNoTestByJuneDisregarded(building.bin, building.calendarYear || mapToday().getFullYear())) {
                 markerColor = MAP_NO_TEST_BY_JUNE_COLOR; // Deep red - no test by June
             } else if (isFavorited) {
                 markerColor = '#9b59b6'; // Purple - favorited building
@@ -38336,7 +38525,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         // Calculate completion stats and testing eligibility for this building
                         const currentYear = getMapDisplayedCalendarYear();
                         const allRequiredTestsCompletedForYear = mapDobGroupHasCurrentYearCompletion(group, currentYear, bin);
-                        const today = new Date();
+                        const today = mapToday();
                         today.setHours(0, 0, 0, 0);
                         
                         let complete = 0, incomplete = 0;
@@ -38475,7 +38664,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             noTestYetDevices,
                             allRequiredTestsCompletedForYear,
                             calendarYear: currentYear,
-                            missedJuneTestDeadline: isMapFutureYearView() ? false : mapBuildingMissedJuneTestDeadline(bin, new Date(), group),
+                            missedJuneTestDeadline: isMapFutureYearView() ? false : mapBuildingMissedJuneTestDeadline(bin, mapToday(), group),
                             isHidden: !!hidden[bin],
                             isCompleted: mapBuildingCountsCompletedOnDisplayedMap(bin),
                             completionType: mapBuildingCountsCompletedOnDisplayedMap(bin) ? normalizeMapCompletedTestType(completed[bin].completionType || completed[bin].testType) : '',
@@ -38689,6 +38878,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     <div class="map-popup-content" style="min-width: 380px; max-width: 460px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
                         <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid ${isCompleted ? completionColor : isInProcess ? '#e67e22' : isHold ? '#607d8b' : isFavorited ? '#9b59b6' : '#1a73e8'};">
                             <div style="font-weight: bold; font-size: 14px; margin-bottom: 8px; line-height: 1.35; white-space: normal; word-break: break-word;">${building.address}</div>
+                ${archivedReviewHtml(building.bin)}
                             <div class="map-popup-aliases" data-map-alias-bin="${building.bin}" style="margin: 0 0 8px 0;"></div>
                             ${renderMapAddressCodeRowHtml(building.bin)}
                             <div style="display: flex; gap: 6px; justify-content: space-between;">
@@ -38989,7 +39179,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 `;
 
                 marker.bindPopup(popupContent, mapLocationPopupOptions());
-                attachMapTestingAvailabilityTooltip(marker, building.address || ('BIN ' + building.bin), building, new Date().getFullYear(), building.bin);
+                attachMapTestingAvailabilityTooltip(marker, building.address || ('BIN ' + building.bin), building, mapToday().getFullYear(), building.bin);
                 attachMapMarkerPopupClickHandler(marker);
                 attachMapMarkerSelectHandler(marker, building.bin);
                 mapMarkers.push(marker);
@@ -39028,7 +39218,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 if (location.devices && location.devices.length > 0) {
                     const currentYear = getMapDisplayedCalendarYear();
                     calendarYear = currentYear;
-                    const today = new Date();
+                    const today = mapToday();
                     today.setHours(0, 0, 0, 0);
                     
                     location.devices.forEach(device => {
@@ -39315,6 +39505,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     <div class="map-popup-content" style="min-width: 380px; max-width: 460px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
                         <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid ${headerAccent};">
                             <div style="font-weight: bold; font-size: 14px; margin-bottom: 8px; line-height: 1.35; white-space: normal; word-break: break-word;">${String(location.customName || location.label || ('BIN ' + (location.bin || ''))).toUpperCase()}${renderMapAddressCodeBadgeHtml(addressCodeKey)}</div>
+                ${archivedReviewHtml(completionKey)}
                             ${renderMapAddressCodeRowHtml(addressCodeKey)}
                             <div style="display: flex; gap: 6px; justify-content: space-between; flex-wrap: wrap;">
                                 ${omitLocationCompletionControls ? '' : `<button onclick="toggleAdditionalLocationCompleted(${location.latitude}, ${location.longitude})"
@@ -39549,7 +39740,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 `;
 
                 additionalMarker.bindPopup(additionalPopupContent, mapLocationPopupOptions());
-                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, new Date().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location), getAdditionalLocationKindTooltipHtml(location));
+                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, mapToday().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location), getAdditionalLocationKindTooltipHtml(location));
                 attachMapMarkerPopupClickHandler(additionalMarker);
                 additionalLocationMarkers.push(additionalMarker);
                 if (!shouldHideCompletedAdditionalLocation(location)) {
@@ -39672,6 +39863,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             pruneMapBuildingSelection();
             syncMapSelectModeUi();
             if (popupToRestore) restoreOpenMapPopupState(popupToRestore);
+            if (historicalMapYear && window.frameElement?.onMapReady) window.frameElement.onMapReady();
             } finally {
                 initBuildingMapInProgress = false;
             }
@@ -51675,7 +51867,7 @@ const mapPlanner = (() => {
     const valid = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) &&
         Number.isFinite(Date.parse(s)) && iso(new Date(s)) === s;
     const shift = (s,n) => iso(new Date(Date.parse(s) + n * day));
-    const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'}).format(new Date());
+    const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York'}).format(mapToday());
     const fmt = s => new Date(s).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
     let records = Object.create(null), mode, month, selected, now, rows, limit;
 
