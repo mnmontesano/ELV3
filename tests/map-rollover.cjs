@@ -115,3 +115,37 @@ check(mapToday().getFullYear()===2027 && JSON.stringify(next)===before,'active m
 return 'passed';
 `;
 console.log(Function('Date','structuredClone',src+'\n'+test)(class extends Date {constructor(...args){super(...(args.length?args:['2027-01-02T12:00:00']))}},structuredClone));
+
+// Simulate the same toolbar before and after midnight, including the mobile menu.
+const shortcutSource=['mapYearShortcut','openMapYearShortcut','updateMapFutureYearControls',
+    'getMapInspectionCalendarYear','hasInspectionMap'].map(fn).join('\n');
+if (!html.includes('id="mapFutureYearButton" class="map-header-action" onclick="openMapYearShortcut()"'))
+    throw Error('Toolbar is not wired to the year shortcut');
+Function(shortcutSource+'\n'+`
+let now=new Date(2026,11,31,23,59), action='', future=false;
+const historicalMapYear=0, mapToday=()=>now, checkInspectionYear=()=>{};
+const button={setAttribute(){},removeAttribute(){}}, label={}, previewButton={setAttribute(){}};
+const document={getElementById:id=>({mapFutureYearButton:button,mapFutureYearButtonLabel:label,mapPreviewNextYear:previewButton})[id]};
+const isMapFutureYearView=()=>future,getMapDisplayedCalendarYear=()=>now.getFullYear()+Number(future);
+const mapInspectionHistory={2026:{lastBulkSearchResults:{binGroups:{1234567:{devices:[]}}}}};
+const toggleMapFutureYearView=()=>{future=!future;action='preview'};
+const openInspectionMap=year=>action='map'+year,showInspectionYears=(mode,year)=>action=mode+year;
+const alert=()=>action='missing';
+const check=(ok,label)=>{if(!ok)throw Error(label)};
+updateMapFutureYearControls();
+openMapYearShortcut();
+check(label.textContent==='2027 MAP' && action==='preview' && previewButton.hidden,'December preview');
+now=new Date(2027,0,1);future=false;
+updateMapFutureYearControls();
+openMapYearShortcut();
+check(label.textContent==='2026 MAP' && action==='map2026' && !future,'January direct archive');
+check(!previewButton.hidden && previewButton.textContent.includes('2028'),'future planning still available');
+now=new Date(2028,0,1);
+updateMapFutureYearControls();
+openMapYearShortcut();
+check(label.textContent==='2027 MAP' && action==='missing','missing archive does not display live data');
+mapInspectionHistory[2027]={datesOnly:true};
+openMapYearShortcut();
+check(action==='history2027','partial archive report');
+`)();
+console.log('Year toolbar checks passed');
