@@ -1064,7 +1064,12 @@
                 <div style="display: flex; flex-direction: column; border-bottom: 1px solid var(--input-border); background: var(--panel-bg);">
                     <!-- Row 1: Title + file controls -->
                     <div id="mapModalTitleBar" class="map-modal-title-bar">
-                        <h3 class="map-modal-heading">📍 Building Locations</h3>
+                        <h3 class="map-modal-heading" id="mapLocationsMenu">
+                            <button type="button" id="mapLocationsButton" aria-expanded="false" aria-controls="mapLocationsPanel"
+                                onclick="toggleMapHeaderMenu(event, 'mapLocationsButton', 'mapLocationsPanel')">
+                                <span aria-hidden="true">📍</span> Building Locations <span aria-hidden="true">▾</span>
+                            </button>
+                        </h3>
                         <div class="map-modal-window-controls">
                             <button type="button" id="mapDobLastUpdated" class="map-dob-last-updated" style="display: none;" onclick="showMapDobUpdateInfo()" aria-haspopup="dialog" aria-controls="vtDobInfo" aria-label="Last DOB update"><span aria-hidden="true">i</span></button>
                             <button id="mapOpenTerminalBtn" class="map-header-action" type="button" onclick="popoutVerticalTerminal()" title="Open Vertical Terminal in a separate window" aria-label="Open Vertical Terminal in a separate window">
@@ -1081,10 +1086,10 @@
                                 <span class="map-modal-close-x" aria-hidden="true">&times;</span>
                             </button>
                         </div>
-                        <div class="map-modal-info">
-                            <span id="mapSearchResultCount" style="color: #4CAF50; font-size: 0.78em; display: none;"></span>
-                            <span id="mapBuildingCount" style="color: var(--text-color); font-size: 0.76em;"></span>
-                            <span id="mapActiveFileName" style="display: none; color: #b8b8b8; font-size: 0.72em; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title=""></span>
+                        <span id="mapSearchResultCount" role="status" style="display:none"></span>
+                        <div id="mapLocationsPanel" class="map-dob-menu-panel" role="region" aria-labelledby="mapLocationsButton" hidden>
+                            <strong id="mapBuildingCount">No map data loaded</strong>
+                            <span id="mapActiveFileName" style="display:none"></span>
                         </div>
                         <div class="map-modal-file-actions">
                             <div class="map-modal-dob-group">
@@ -1163,6 +1168,31 @@
                     </div>
                 </div>
                 <style>
+                    #mapModalTitleBar {grid-template-areas:"heading window" "actions actions"}
+                    #mapModalTitleBar #mapLocationsMenu {display:flex;min-width:0;overflow:visible}
+                    #mapLocationsButton {display:flex;align-items:center;gap:4px;max-width:100%;color:var(--text-color);font:inherit;font-weight:650;line-height:1.15;
+                        background:transparent;white-space:normal;padding:4px 2px;width:auto;box-sizing:border-box;margin:0;border:0;border-radius:6px;text-align:left;cursor:pointer}
+                    #mapLocationsButton:is(:hover,[aria-expanded=true]) {background:#3285d529}
+                    #mapLocationsButton[aria-expanded=true] span:last-child {transform:rotate(180deg)}
+                    #mapLocationsPanel {box-sizing:border-box;width:min(320px,calc(100vw - 16px));min-width:0;gap:10px;padding:15px;
+                        color:var(--text-color);text-align:left;font:14px/1.45 system-ui;overflow-wrap:anywhere;max-height:65dvh;overflow:auto}
+                    #mapLocationsPanel #mapActiveFileName {max-width:100%!important;padding-top:9px;border-top:1px solid var(--input-border);font-size:13px}
+                    #mapSearchResultCount {position:fixed;bottom:10px;left:10px;z-index:10020;background:var(--panel-bg);font-size:13px;padding:5px 10px;border-radius:6px;pointer-events:none}
+                    @media(min-width:1100px) {
+                        #mapModalTitleBar {grid-template-areas:"heading info actions window"}
+                        #mapSearchResultCount {position:static;grid-area:info;padding:0}
+                    }
+                    @media(max-width:540px) {
+                        #mapLocationsButton {font-size:12px}
+                        #mapLocationsButton span:first-child {display:none}
+                        #mapModalTitleBar #mapOpenTerminalBtn > span:first-child {display:none}
+                        #mapModalTitleBar #mapOpenTerminalBtn {padding:0 3px;font-size:11px}
+                    }
+                    @media(orientation:landscape) and (max-height:900px) and (max-width:1280px) {
+                        #mapModalTitleBar {grid-template-areas:"heading actions window";grid-template-columns:auto minmax(0,1fr) auto}
+                        #mapLocationsButton {font-size:12px}
+                        #mapSearchResultCount {position:fixed;grid-area:auto;padding:5px 10px}
+                    }
                     #mapDashboardView { display: none; flex: 1; min-width: 0; min-height: 0; flex-direction: row; overflow: hidden; padding: 14px 16px 16px; box-sizing: border-box; background: var(--card-bg); color: var(--text-color); font-size: 13px; }
                     #mapDashboardInfo { flex: 0 0 var(--mdb-info-width, 50%); min-width: 0; min-height: 0; overflow-y: auto; padding-right: 4px; box-sizing: border-box; }
                     #mapDashboardMapCard { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
@@ -3306,7 +3336,7 @@
     </template>
     <template data-guide-tab="map" data-title="MAP">
   <p>Visualize properties and organize inspection and testing work by location.</p>
-  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filing reminders start five days before the deadline by default (PVI day 9, CAT 1 and CAT 5 day 16). Confirm estimated dates before relying on them. Check the separate CAT 5 anniversary cutoff. Change the reminder window below the list. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Turn on DOB filing dates to show purple counts of outstanding reports alongside teal inspection counts. Select a day for details. Deadlines from unconfirmed dates are estimates. Archived reports still count until filed. This browser remembers the setting. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Open shows outstanding reports. Choose a status or filter by test date, deadline or date filed. Use the same start and end for one day. MAP actual dates count as confirmed. Review scheduled dates and choose CAT 1 or CAT 5 for Category tests. Use Edit to list each tested device and report separately. Leave Filed on blank until submitted. Mark as filed records a date and moves that report to Filed. DOB data is a reference only. Archive hides reports without stopping reminders. Restore them in Archived. Save with MAP → File → Save.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Select the circled i in the MAP header to view the last DOB update or start a refresh. Yellow means the recorded update is more than four days old. Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
+  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file. Select Building Locations to view building and device counts and the current file name.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filing reminders start five days before the deadline by default (PVI day 9, CAT 1 and CAT 5 day 16). Confirm estimated dates before relying on them. Check the separate CAT 5 anniversary cutoff. Change the reminder window below the list. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Turn on DOB filing dates to show purple counts of outstanding reports alongside teal inspection counts. Select a day for details. Deadlines from unconfirmed dates are estimates. Archived reports still count until filed. This browser remembers the setting. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Open shows outstanding reports. Choose a status or filter by test date, deadline or date filed. Use the same start and end for one day. MAP actual dates count as confirmed. Review scheduled dates and choose CAT 1 or CAT 5 for Category tests. Use Edit to list each tested device and report separately. Leave Filed on blank until submitted. Mark as filed records a date and moves that report to Filed. DOB data is a reference only. Archive hides reports without stopping reminders. Restore them in Archived. Save with MAP → File → Save.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Select the circled i in the MAP header to view the last DOB update or start a refresh. Yellow means the recorded update is more than four days old. Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
     </template>
     <template data-guide-tab="dates" data-title="DATES">
   <p>Calculate dates before or after a selected day for inspection planning and general scheduling.</p>
@@ -11964,6 +11994,7 @@
         }
 
         function closeMapHeaderMenus() {
+            closeMapHeaderMenu('mapLocationsButton', 'mapLocationsPanel');
             closeMapHeaderMenu('mapFileMenuButton', 'mapFileMenuPanel');
             closeMapDobMenu();
             closeMapViewMenu();
@@ -11978,7 +12009,10 @@
             let left = rect.left;
             if (left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
             if (left < 8) left = 8;
-            panel.style.top = Math.round(rect.bottom + 4) + 'px';
+            const bottom = buttonId === 'mapLocationsButton'
+                ? document.getElementById('mapModalTitleBar').getBoundingClientRect().bottom
+                : rect.bottom;
+            panel.style.top = Math.round(bottom + 4) + 'px';
             panel.style.left = Math.round(left) + 'px';
         }
 
@@ -12230,6 +12264,8 @@
             window._mapDobMenuDismissBound = true;
             document.addEventListener('click', function(event) {
                 const menus = [
+                    document.getElementById('mapLocationsMenu'),
+                    document.getElementById('mapLocationsPanel'),
                     document.getElementById('mapFileMenu'),
                     document.getElementById('mapFileMenuPanel'),
                     document.getElementById('mapDobMenu'),
@@ -19295,6 +19331,7 @@
         }
 
         function restoreMapViewState(view) {
+            closeMapHeaderMenus();
             window.lastBulkSearchResults = view.lastBulkSearchResults || null;
             setMapFavorites(view.favorites || {});
             setMapHidden(view.hidden || {});
@@ -36083,7 +36120,7 @@
             const handleEscKey = (e) => {
                 if (e.key !== 'Escape' || modal.style.display !== 'flex') return;
                 if (document.querySelector('.map-filter-editor[open]')) return;
-                const openMenu = document.querySelector('.map-dob-menu > button[aria-expanded="true"]');
+                const openMenu = document.querySelector('#mapLocationsButton[aria-expanded="true"], .map-dob-menu > button[aria-expanded="true"]');
                 if (openMenu) {
                     closeMapHeaderMenus();
                     openMenu.focus();
