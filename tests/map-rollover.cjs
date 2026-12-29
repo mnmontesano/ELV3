@@ -1,5 +1,15 @@
 // Run with node tests/map-rollover.cjs from the repository root.
 const html = require('node:fs').readFileSync('index.html','utf8');
+// The embedded map must neither import live bypasses nor write through to the browser.
+const startBoot=html.indexOf('const historicalMapYear = Number(');
+const bootstrap=html.slice(startBoot,html.indexOf('</script>',startBoot));
+const shared=new Map([['theme','dark'],['bypass','live']]);
+const storage={getItem:k=>shared.get(k),setItem:(k,v)=>shared.set(k,v)};
+const frame={frameElement:{dataset:{inspectionArchive:'2026'}},localStorage:storage,sessionStorage:storage};
+Function('window','document',bootstrap)(frame,{documentElement:{classList:{add(){}}}});
+if(frame.localStorage.getItem('theme')!=='dark' || frame.localStorage.getItem('bypass')) throw Error('live state leaked into archive');
+frame.localStorage.setItem('bypass','temporary');
+if(shared.get('bypass')!=='live') throw Error('archive changed browser data');
 const code = html.split('\n');
 const fn = name => {
     const start=code.findIndex(s=>s.trim().startsWith('function '+name+'('));
@@ -9,7 +19,7 @@ const fn = name => {
     return code.slice(start,end+1).join('\n');
 };
 const block=(from,to)=>html.slice(html.indexOf(from),html.indexOf(to,html.indexOf(from)));
-const src = [ "const ELV3_UPLOAD_LIMITS={mapViewBytes:52428800}, MAP_ADDRESS_ALIAS_MAX=100, escapeMapSuggestionHtml=x=>x;",
+const src = [ "let historicalMapYear=0; const ELV3_UPLOAD_LIMITS={mapViewBytes:52428800}, MAP_ADDRESS_ALIAS_MAX=100, escapeMapSuggestionHtml=x=>x;",
     block('// A file owns its history','function showInspectionYears'),
     block("const lanes = ['pvi','category','general'];","function summary()"),
     block('const MAP_VIEW_IMPORT_MAX_VALUES','function restoreMapViewState'),
@@ -17,6 +27,7 @@ const src = [ "const ELV3_UPLOAD_LIMITS={mapViewBytes:52428800}, MAP_ADDRESS_ALI
 ].join('\n');
 const test = `
 const mapPlanner={normalize};
+
 const getMapDeviceTestBypass=()=>null, getMapCompleted=()=>v.completed, getMapTestDates=()=>({}),getMapBuildingAddressForBin=()=> 'Test';
 const key='1234567::1P1';
 const d={device_number:'1P1',device_type:'Elevator',cat5_latest_report_filed:'2022-01-01',periodic_latest_inspection:'2026-12-20'};
@@ -80,6 +91,27 @@ const sameYear = normalizeImportedMapView({view:{inspectionYear:2027,lastBulkSea
 partitionInspectionYear(sameYear,2027);
 check(sameYear.completed[1234567].completionType==='Category','mixed-year partial');
 check(sameYear.inspectionHistory[2026].completed[1234567],'older manual history');
+const before=JSON.stringify(next);
+check(!hasInspectionMap(sameYear.inspectionHistory[2026]),'partial legacy records have no map');
+historicalMapYear=2026;
+check(formatLocalDateInputValue(mapToday())==='2026-12-31','historical clock');
+const original=next.inspectionHistory[2026];
+const preview=normalizeImportedMapView({view:inspectionMapCopy(original,2026)});
+check(!partitionInspectionYear(preview,mapToday().getFullYear()),'archive cannot roll over');
+check(getMapScheduleDates(preview.testDates[1234567]).join()==='2026-05-01','year-only historical schedule');
+check(!getMapScheduleDates(preview.completed[1234567].scheduledDates).length,'future embedded appointments excluded');
+check(preview.completed[1234567].completionType==='Full' && preview.inProcess[1234568] && preview.hold[1234569],'archived marker status');
+check(preview.cat1Bypasses[key].annualYear===2026 && preview.notes[1234567]==='Call ahead','archived bypass and notes');
+check(preview.lastBulkSearchResults.binGroups[1234567].devices[0].periodic_latest_inspection==='2026-12-20','original DOB data');
+preview.notes[1234567]='temporary';
+delete preview.completed[1234567];
+preview.lastBulkSearchResults.binGroups[1234567].devices.length=0;
+historicalMapYear=2027;
+const second=inspectionMapCopy(next.inspectionHistory[2027],2027);
+check(getMapScheduleDates(second.testDates[1234567]).join()==='2027-01-20,2027-05-01','switch archive years');
+check(!second.completed[1234567] && second.notes[1234567]==='new','independent year status');
+historicalMapYear=0;
+check(mapToday().getFullYear()===2027 && JSON.stringify(next)===before,'active map and archived records unchanged');
 return 'passed';
 `;
 console.log(Function('Date','structuredClone',src+'\n'+test)(class extends Date {constructor(...args){super(...(args.length?args:['2027-01-02T12:00:00']))}},structuredClone));
