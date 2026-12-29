@@ -23,12 +23,14 @@ const src = [ "let historicalMapYear=0; const ELV3_UPLOAD_LIMITS={mapViewBytes:5
     block('// A file owns its history','function showInspectionYears'),
     block("const lanes = ['pvi','category','general'];","function summary()"),
     block('const MAP_VIEW_IMPORT_MAX_VALUES','function restoreMapViewState'),
+    fn('calendarEvents'),fn('build'),fn('getMapTypedScheduleRows'),
     ...('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice isMapBinStoreKey isMapCustomLocationStoreKey isValidMapCompletedStoreKey getAdditionalLocationCompletionKey parseMapTimestamp getMapDeviceReportTestInfo mapDobDeviceIsActiveForCompletion mapDobDeviceCat5DueForSelectedYear normalizeMapCompletedTestType getMapCompletedTestLabel normalizeMapCompletedDatesRecord formatLocalDateInputValue normalizeMapAddressCodes normalizeMapAddressAliases getMapTestBypassKey findMapBinForDevice normalizeMapDateList normalizeMapScheduleType normalizeMapScheduleRecord getMapScheduleDates mapScheduleDateYear parseMapInspectionDate sanitizeMapViewForExport getMapDeviceTestingReadyDate').split(' ').map(fn)
 ].join('\n');
 const test = `
 const mapPlanner={normalize};
 
-const getMapDeviceTestBypass=()=>null, getMapCompleted=()=>v.completed, getMapTestDates=()=>({}),getMapBuildingAddressForBin=()=> 'Test';
+let activeView, mapTestDates={}, showDue=true;
+const getMapDeviceTestBypass=()=>null, getMapCompleted=()=>activeView.completed, getMapTestDates=()=>mapTestDates,getMapBuildingAddressForBin=bin=>activeView.lastBulkSearchResults?.binGroups?.[bin]?.address || '';
 const key='1234567::1P1';
 const d={device_number:'1P1',device_type:'Elevator',cat5_latest_report_filed:'2022-01-01',periodic_latest_inspection:'2026-12-20'};
 const v=normalizeImportedMapView({exportedAt:Date.parse('2026-12-31T12:00:00Z'),view:{
@@ -37,6 +39,7 @@ const v=normalizeImportedMapView({exportedAt:Date.parse('2026-12-31T12:00:00Z'),
     inProcess:{1234568:{date:'2026-12-22'}},hold:{1234569:{address:'Test',timestamp:1798000000000}},notes:{1234567:'Call ahead'},testDates:{1234567:{pvi:['2026-05-01','2027-01-20','2028-01-20']}},
     pviBypasses:{[key]:{bypassed:true}},cat1Bypasses:{[key]:{bypassed:true,annualYear:2026}}
 }});
+activeView=v;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 check(partitionInspectionYear(v,2027),'legacy year');
 mapInspectionHistory=v.inspectionHistory;
@@ -112,6 +115,56 @@ check(getMapScheduleDates(second.testDates[1234567]).join()==='2027-01-20,2027-0
 check(!second.completed[1234567] && second.notes[1234567]==='new','independent year status');
 historicalMapYear=0;
 check(mapToday().getFullYear()===2027 && JSON.stringify(next)===before,'active map and archived records unchanged');
+
+// Exact regression: a Dec 30 actual PVI must still be visible on Jan 1,
+// with its deadline on Jan 13 and five-day notification on Jan 8.
+const december=normalizeImportedMapView({view:{
+    inspectionYear:2026,lastBulkSearchResults:{binGroups:{1234567:{address:'Test',devices:[]}}},
+    completed:{1234567:{source:'Manual',completionType:'PVI',completedDates:{pvi:['2026-12-30']},filingActualDates:{pvi:['2026-12-30']}}},
+    testDates:{1234567:{pvi:['2026-12-15','2027-02-03']}}
+}});
+check(partitionInspectionYear(december,2027),'December rollover');
+activeView=december; mapTestDates=december.testDates; mapInspectionHistory=december.inspectionHistory; mapInspectionYear=2027;
+records={};
+let actualRows=collect('2027-01-01');
+let decemberPvi=actualRows.find(r=>r.d==='2026-12-30');
+check(!december.completed[1234567] && decemberPvi?.confirmed && decemberPvi.due==='2027-01-13','Dec 30 pending PVI preserved while annual completion resets');
+check(actualRows.filter(r=>r.d==='2027-02-03').length===1 && !actualRows.some(r=>r.d==='2026-12-15'),'next year appointment survives without past appointment');
+check(calendarEvents(actualRows).some(r=>r.filingEvent && r.eventDate==='2027-01-13') && !calendarEvents(actualRows).some(r=>!r.filingEvent && r.eventDate==='2026-12-30'),'January filing deadline shown without old test appointment');
+const lead={value:'5'}, getMapImmediateAttentionItems=()=>[];
+mapPlanner.notificationData=()=>({date:'2027-01-08',rows:collect('2027-01-08'),fmt,labels});
+check(build().some(r=>r.group==='Filings' && r.title.includes('5 days left') && r.sort==='2027-01-13'),'January 8 five day filing reminder');
+records={1234567:[{lane:'pvi',d:'2026-12-30',kind:'pvi',device:'1P1',filed:'2027-01-07'},{lane:'pvi',d:'2026-12-30',kind:'pvi',device:'1P2',filed:''}]};
+check(collect('2027-01-08').filter(r=>r.d==='2026-12-30').length===2 && build().filter(r=>r.group==='Filings' && r.sort==='2027-01-13').length===1,'partial device filing remains open, filed device does not remind');
+december.filingRecords=records;
+Date.testNow='2027-01-08T12:00:00';
+const reopened=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(december))));
+check(!partitionInspectionYear(reopened,2027),'reopened MAP does not rotate twice');
+activeView=reopened; mapTestDates=reopened.testDates; mapInspectionHistory=reopened.inspectionHistory; records=reopened.filingRecords;
+check(collect('2027-01-08').filter(r=>r.d==='2026-12-30').length===2 && build().filter(r=>r.group==='Filings' && r.sort==='2027-01-13').length===1,'filed and partial-open evidence survive save and reload');
+// A same-year file may include a dated prior-year manual completion not present
+// in an already saved full archive (e.g. an imported/late-entered result).
+reopened.completed[1234567]={address:'Test',source:'Manual',completionType:'PVI',completedDates:{pvi:['2026-12-31']}};
+reopened.completed[1234568]={address:'Historical building',source:'DOB',completionType:'PVI',completedDates:{pvi:['2026-12-31']}};
+reopened.completed[1234569]={address:'Other building',source:'Manual',completionType:'Category',completedDates:{category:['2026-12-29']},filingActualDates:{category:['2026-12-29']}};
+const immutableArchive=JSON.stringify(reopened.inspectionHistory[2026].completed);
+partitionInspectionYear(reopened,2027);
+check(!reopened.completed[1234567] && JSON.stringify(reopened.inspectionHistory[2026].completed)===immutableArchive,'keep original historical map intact');
+check(collect('2027-01-08').some(r=>r.d==='2026-12-31' && r.confirmed && r.due==='2027-01-14'),'late prior-year completion is not lost when archive already exists');
+check(collect('2027-01-08').some(r=>r.bin==='1234568' && !r.confirmed && r.state==='review' && r.address==='Historical building'),'DOB date remains unconfirmed, archived address retained');
+check(collect('2027-01-08').some(r=>r.bin==='1234569' && r.confirmed && r.due==='2027-01-19'),'category deadline retained');
+const resaved=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(reopened))));
+check(!partitionInspectionYear(resaved,2027),'repeat load stays in the same year');
+activeView=resaved; mapTestDates=resaved.testDates; mapInspectionHistory=resaved.inspectionHistory; records=resaved.filingRecords;
+check(collect('2027-01-08').filter(r=>r.bin==='1234567' && r.d==='2026-12-31').length===1,'supplemental filing preserved exactly once on reload');
+check(JSON.stringify(resaved.inspectionHistory[2026].completed)===immutableArchive,'supplemental save does not change original historical completions');
+check(build().some(r=>r.bin==='1234567' && r.sort==='2027-01-13'),'original filing still reminds');
+check(build().every(r=>r.bin!=='1234567' || r.sort!=='2027-01-14'),'six days remaining does not trigger early reminder');
+mapPlanner.notificationData=()=>({date:'2027-01-09',rows:collect('2027-01-09'),fmt,labels});
+check(build().some(r=>r.bin==='1234567' && r.sort==='2027-01-14' && r.title.includes('5 days left')),'late-added filing triggers five-day reminder');
+check(partitionInspectionYear(resaved,2028),'subsequent annual rollover');
+mapInspectionHistory=resaved.inspectionHistory;
+check(collect('2028-01-01').filter(r=>r.bin==='1234567' && r.d==='2026-12-31').length===1,'unfiled evidence survives later rollover');
 return 'passed';
 `;
-console.log(Function('Date','structuredClone',src+'\n'+test)(class extends Date {constructor(...args){super(...(args.length?args:['2027-01-02T12:00:00']))}},structuredClone));
+console.log(Function('Date','structuredClone',src+'\n'+test)(class extends Date {static testNow='2027-01-02T12:00:00';constructor(...args){super(...(args.length?args:[new.target.testNow]))}static now(){return Date.parse(this.testNow)}},structuredClone));
