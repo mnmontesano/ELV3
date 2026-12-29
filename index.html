@@ -3306,7 +3306,7 @@
     </template>
     <template data-guide-tab="map" data-title="MAP">
   <p>Visualize properties and organize inspection and testing work by location.</p>
-  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Select Filter by date to search by test date, filing deadline or date filed. Leave either end open, or use the same date for both ends to see one day. Clear dates keeps other filters. Dates are estimates until you confirm the test date. Review each building, date and test type. Enter the filing date once all applicable reports are submitted. Use File → Save to keep updates. Clear All hides all current tracker rows, including filtered rows. Restore All brings them back. Calendar dates, filing history and alerts are preserved. Use File → Save to keep the cleared list. The tracker does not submit reports or verify them with DOB.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
+  <dl><div class="vt-guide-tool"><dt>Bulk lookup &amp; View on Map</dt><dd>Enter device numbers or BINs, run the bulk lookup, then select View on Map to plot building locations. You can also load a saved map file.</dd></div><div class="vt-guide-tool"><dt>File menu</dt><dd>Save, Save As or Load your map view as a file to preserve and reopen your working data.</dd></div><div class="vt-guide-tool"><dt>Categories, search &amp; filters</dt><dd>Organize locations using categories and emoji shortcuts; search and filter to narrow the map to relevant properties.</dd></div><div class="vt-guide-tool"><dt>Building details &amp; Select</dt><dd>Select a location to review its details; use Select to edit multiple buildings together. In View, turn on Building details on right to pin the selected building beside Settings. Choose left or floating instead, or turn the active mode off to return to popups.</dd></div><div class="vt-guide-tool"><dt>Notification Center</dt><dd>Open the bell to review unread alerts from your loaded map. Filter by priority or topic, open a building or filing, and mark alerts read, snooze for 24 hours or dismiss. Use Dismiss All to choose an entire active topic, every active alert, or only filtered matches. Snoozed alerts stay separate. Choose Dismissed → Restore All to recover a topic or use Restore on one alert. A new urgency level can alert you again. Save the map to keep these choices. Alerts run inside MAP only.</dd></div><div class="vt-guide-tool"><dt>Inspection Calendar</dt><dd>Choose View → Inspection Calendar to see dates across the loaded map. Drag either window by its top bar, use the minus button to minimize it, or resize from the bottom corner. Pick a day for its agenda or select an address to locate the building. Edit scheduled dates in building details.</dd></div><div class="vt-guide-tool"><dt>DOB Filing Tracker</dt><dd>Open View → DOB Filing Tracker. Open shows outstanding reports. Choose a status or filter by test date, deadline or date filed. Use the same start and end for one day. MAP actual dates count as confirmed. Review scheduled dates and choose CAT 1 or CAT 5 for Category tests. Use Edit to list each tested device and report separately. Leave Filed on blank until submitted. Mark as filed records a date and moves that report to Filed. DOB data is a reference only. Archive hides reports without stopping reminders. Restore them in Archived. Save with MAP → File → Save.</dd></div><div class="vt-guide-tool"><dt>Dashboard, Table &amp; Text views</dt><dd>Summarize testing progress in the dashboard, review and edit loaded data in Table View, or read visible locations in Text View.</dd></div><div class="vt-guide-tool"><dt>Future Year &amp; DOB Info Update</dt><dd>Use Future Year to preview a new testing year with no completed tests yet. Run DOB Info Update to refresh supported device test records.</dd></div><div class="vt-guide-tool"><dt>Focus, fullscreen &amp; export</dt><dd>Use focus mode or fullscreen to give the map more room. Export lookup data when available.</dd></div></dl>
     </template>
     <template data-guide-tab="dates" data-title="DATES">
   <p>Calculate dates before or after a selected day for inspection planning and general scheduling.</p>
@@ -15320,6 +15320,17 @@
                     ...((completionFieldsChanged && !existing.markedCompletedAt) ? { markedCompletedAt: Date.now() } : {}),
                     status: 'Completed'
                 };
+                if (completionFieldsChanged) {
+                    const explicit = normalizeMapCompletedDatesRecord(existing.filingActualDates || existing.completedDates);
+                    for (const lane of ['category','pvi']) {
+                        if (row.changedFields.has(lane==='pvi'?'completedTestPviDates':'completedTestCategoryDates') ||
+                            (row.changedFields.has('completionDate') && !completedTestDatesChanged)) {
+                            explicit[lane] = completedTestDates[lane];
+                        }
+                        explicit[lane] = explicit[lane].filter(d=>scopedCompletedTestDates[lane].includes(d));
+                    }
+                    mapCompleted[bin].filingActualDates = explicit;
+                }
                 if (hasMapCompletedDates(scopedCompletedTestDates)) mapCompleted[bin].completedDates = scopedCompletedTestDates;
                 else delete mapCompleted[bin].completedDates;
                 if (completionTypeChanged) clearScheduledDatesForCompletion(bin, completionType, { keepAfterYear: completionYear });
@@ -22677,11 +22688,22 @@
                     copiedScheduledCompletionDate = true;
                 }
             }
+            // Only explicitly supplied completion dates are evidence for the filing tracker.
+            // MAP can also fill a missing lane with a scheduled date or a DOB filing date.
+            const filingActualDates = normalizeMapCompletedDatesRecord(existing.filingActualDates || existing.completedDates);
+            for (const lane of ['pvi','category']) {
+                if (providedCompletedDates[lane].length) {
+                    const locked = new Set(getMapCompletionDobLaneDates(bin,lane,formatLocalDateInputValue(new Date())));
+                    filingActualDates[lane] = providedCompletedDates[lane].filter(d => !locked.has(d));
+                }
+                filingActualDates[lane] = filingActualDates[lane].filter(d => completedDates[lane].includes(d));
+            }
             const datesThatReplaceSchedule = copiedScheduledCompletionDate ? completedDates : providedCompletedDates;
             const latestProvidedDate = getMapLatestCompletedDate(hasMapCompletedDates(completedDates) ? completedDates : providedCompletedDates);
             const entry = {
                 ...existing,
                 address,
+                filingActualDates,
                 timestamp: opts.timestamp || (latestProvidedDate ? new Date(latestProvidedDate + 'T00:00:00').getTime() : Date.now()),
                 scheduledDates: hasMapCompletedDates(datesThatReplaceSchedule)
                     ? overrideMapScheduleWithCompletedDates(completedSchedule, datesThatReplaceSchedule)
@@ -50889,6 +50911,66 @@
     #vtPlan .vpTools input {flex-basis:100%}
     #vtPlan :is(header,footer,.vpTools) {padding:8px}
 }
+#vtPlan.vpTracker {width:min(590px,96vw);height:min(760px,82dvh)}
+#vtPlan .vpBody {container-type:inline-size}
+#vtPlan .vpTabs,#vtPlan .vpStages,#vtPlan .vpLine,#vtPlan .vpActions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#vtPlan .vpTabs {margin:12px 0 8px}
+#vtPlan .vpTabs button {flex:1;padding:7px 3px;font-size:13px}
+#vtPlan .vpStages {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+#vtPlan .vpStages button {font-size:12px;padding:6px 2px;line-height:1.25}
+#vtPlan .vpStages b {display:block;font-size:18px}
+#vtPlan .vpLine {justify-content:space-between}
+#vtPlan .vpCount {margin:10px 0;font-size:13px}
+#vtPlan .vpCount button {font-size:12px;border:0;background:none;text-decoration:underline;padding:5px}
+#vtPlan article.vpCard {display:block;background:var(--card-bg);margin:0 0 10px;border:1px solid var(--input-border);border-radius:12px;padding:14px;overflow-wrap:anywhere;text-align:left}
+#vtPlan .vpLine strong {font-size:16px}
+#vtPlan .vpBadge {font-size:12px;border-radius:14px;background:color-mix(in srgb,currentColor 10%,transparent);padding:4px 10px}
+#vtPlan .vp-soon,#vtPlan .vp-review {color:light-dark(#8a5000,#ffce75)}
+#vtPlan .vp-pending,#vtPlan .vp-planned {color:light-dark(#155ea1,#88caff)}
+#vtPlan .vpFacts {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0 8px;font-size:13px}
+#vtPlan .vpFacts small {font-size:12px;margin-bottom:2px}
+#vtPlan progress {width:100%;height:6px;accent-color:currentColor;display:block;margin-bottom:9px}
+#vtPlan .vpActions {margin-top:12px}
+#vtPlan .vpActions button,#vtPlan .vpEdit button {font-size:12px;padding:7px 9px}
+#vtPlan button.vpPrimary {background:#1567bd;color:white;border-color:#1567bd}
+#vtPlan button.vpPrimary:hover {background:#125496}
+#vtPlan .vpEdit {margin-top:12px;padding:10px 0 0;border-top:1px solid var(--input-border)}
+#vtPlan .vpEdit p {margin:3px 0}
+#vtPlan .vpEdit form {display:block}
+#vtPlan .vpPart {display:grid;grid-template-columns:1fr 1fr 1.25fr auto;gap:6px;align-items:end;margin:10px 0}
+#vtPlan .vpPart label {min-width:0;font-size:12px}
+#vtPlan .vpPart :is(input,select) {display:block;padding:6px 3px;width:100%;min-width:0;font-size:13px;height:35px}
+#vtPlan .vpPart small {grid-column:1/-1}
+#vtPlan .vpEdit [role=alert] {color:light-dark(#a52639,#ffa8b2)}
+#mapDashboardInfo .vpSummary {grid-template-columns:repeat(3,minmax(0,1fr))}
+@container (max-width:425px) {
+    #vtPlan article.vpCard {padding:10px}
+    #vtPlan .vpFacts {font-size:12px}
+    #vtPlan .vpFacts small,#vtPlan .vpStages button {font-size:11px}
+    #vtPlan .vpPart {grid-template-columns:1fr 1fr}
+    #vtPlan .vpActions button {padding:6px}
+}
+#vtPlan header {flex-wrap:nowrap}
+#vtPlan .vpStages button[aria-pressed=false] b {color:var(--stage-color,inherit)}
+#vtPlan [data-stage=late] {--stage-color:light-dark(#b42032,#ff9898)}
+#vtPlan [data-stage=soon],#vtPlan [data-stage=review] {--stage-color:light-dark(#885000,#ffce75)}
+#vtPlan .vpWarning {display:block;font-size:13px;color:light-dark(#8b4900,#ffcb86);margin:10px 0;text-align:left}
+#vtPlan .vpEdit input[readonly] {opacity:.8}
+#vtPlan .vpEdit [data-reference] {font-size:12px}
+@media(max-width:500px) {
+    #vtPlan header button {font-size:11px;padding:6px 4px}
+    #vtPlan header {gap:4px}
+    #vtPlan .vpHandle {min-width:16px}
+    #vtPlan footer {font-size:11px}
+    #vtPlan .vpTools>input {flex:1 1 135px;font-size:12px}
+    #vtPlan .vpTools>select {flex:1 1 110px;font-size:12px}
+}
+#vtPlan [data-evidence] {margin:8px 0;font-size:12px;overflow:auto}
+#vtPlan [data-evidence] summary {cursor:pointer;font-weight:600}
+#vtPlan [data-evidence] table {font-size:12px;width:100%;color:inherit;margin:6px 0}
+#vtPlan [data-evidence] :is(th,td) {background:var(--input-bg);color:inherit;padding:5px;text-align:left;white-space:normal}
+#vtPlan .vpTools :disabled {opacity:.55}
+
 </style>
 <dialog id="vtPlan" aria-label="Inspection calendar and DOB filing tracker">
     <header>
@@ -50899,8 +50981,8 @@
         <button data-close aria-label="Close">✕</button>
     </header>
     <div class="vpTools">
-        <input type="search" placeholder="Address or BIN" aria-label="Search address or BIN">
-        <select aria-label="Test type"><option value="">All tests</option><option value="pvi">PVI</option><option value="category">Category</option><option value="general">Unspecified</option></select>
+        <input type="search" placeholder="Address, BIN or device" aria-label="Search address, BIN or device">
+        <select aria-label="Test type"><option value="">All tests</option><option value="pvi">PVI</option><option value="cat1">CAT 1</option><option value="cat5">CAT 5</option><option value="category">Category (unspecified)</option><option value="general">Unspecified</option></select>
         <select aria-label="Filing status"><option value="">All statuses</option><option value="review">Confirm date / type</option><option value="late">Overdue</option><option value="soon">Due in 7 days</option><option value="pending">Due later</option><option value="planned">Scheduled</option><option value="filed">Filed</option></select>
         <details class="vpDates" hidden>
             <summary>Filter by date</summary>
@@ -50914,7 +50996,7 @@
         </details>
     </div>
     <div class="vpBody"></div>
-    <footer>Building-level tracking · Save changes with MAP → File → Save. Filing status is manual.
+    <footer>Save changes with MAP → File → Save. No reports are submitted here.
     <a href="https://www.nyc.gov/site/buildings/safety/elevator-compliance.page" target="_blank" rel="noopener">DOB rules</a></footer>
 </dialog>
 <script>
@@ -50928,7 +51010,14 @@ const mapPlanner = (() => {
         field.value='d';
         from.value=through.value='';
     }
-    const labels = { pvi:'PVI', category:'Category', general:'Unspecified' };
+    const lanes = ['pvi','category','general'];
+    const labels = { pvi:'PVI', cat1:'CAT 1', cat5:'CAT 5', category:'Category (unspecified)', general:'Unspecified' };
+    const stages = {planned:'Scheduled', review:'Needs review', pending:'Due later', soon:'Due soon', late:'Overdue', filed:'Filed'};
+    const kindsFor = lane => lane==='category'?['cat1','cat5']:lane==='pvi'?['pvi']:['pvi','cat1','cat5'];
+    const deviceId = value => String(value || '').trim().toUpperCase();
+    let tab='open', visible=[], message='';
+    const archiveKey = r => JSON.stringify([r.bin,r.lane,r.d,r.kind,r.device]);
+    const isArchived = r => hiddenFilings.has(archiveKey(r)) || hiddenFilings.has(r.key);
     const esc = escapeMapSuggestionHtml;
     const day = 86400000;
     const iso = d => d.toISOString().slice(0,10);
@@ -50942,18 +51031,20 @@ const mapPlanner = (() => {
     // Match a schedule to its completion only on the same building, lane and day.
     function collect(date) {
         const events = new Map();
-        function put(bin,lane,d) {
+        function put(bin,lane,d,actual=false) {
             if (!valid(d) || !isValidMapCompletedStoreKey(bin)) return;
             const key = JSON.stringify([bin,lane,d]);
-            if (!events.has(key)) events.set(key,{bin,lane,d,key});
+            if (actual || !events.has(key)) events.set(key,{bin,lane,d,key,actual});
         }
         for (const bin of Object.keys(getMapTestDates()))
             for (const r of getMapTypedScheduleRows(bin)) put(bin,r.type,r.date);
         for (const [bin,entry] of Object.entries(getMapCompleted())) {
             const actual = normalizeMapCompletedDatesRecord(entry.completedDates);
             const scheduled = normalizeMapScheduleRecord(entry.scheduledDates);
-            for (const lane of Object.keys(labels)) {
-                for (const d of actual[lane] || []) put(bin,lane,d);
+            const verified = normalizeMapCompletedDatesRecord(entry.filingActualDates ||
+                (/^DOB/i.test(entry.source || '') ? {} : entry.completedDates));
+            for (const lane of lanes) {
+                for (const d of actual[lane] || []) put(bin,lane,d,verified[lane].includes(d) && d<=date);
                 for (const d of scheduled[lane]) put(bin,lane,d);
             }
         }
@@ -50961,18 +51052,22 @@ const mapPlanner = (() => {
         for (const [bin,items] of Object.entries(records)) {
             for (const item of items) put(bin,item.lane,item.d);
         }
-        return Array.from(events.values(),r => {
+        const result=[];
+        for (const r of events.values()) {
             const {bin,lane,d} = r;
-            const saved = records[bin]?.find(x => x.lane === lane && x.d === d);
-            const kind = saved?.kind || lane;
-            const due = kind === 'general' ? '' : shift(d,kind === 'pvi' ? 14 : 21);
-            const left = due ? (Date.parse(due)-Date.parse(date))/day : null;
-            const filed = saved?.filed || '';
-            const state = filed ? 'filed' : !saved ? (d <= date || !due ? 'review' : 'planned')
-                : left < 0 ? 'late' : left <= 7 ? 'soon' : 'pending';
+            const saved = records[bin]?.filter(x => x.lane===lane && x.d===d) || [];
             const address = String(getMapBuildingAddressForBin(bin) || getMapCompleted()[bin]?.address || bin);
-            return {...r,kind,due,left,filed,state,address,confirmed:!!saved};
-        }).sort((a,b)=> (a.due || a.d).localeCompare(b.due || b.d) || a.address.localeCompare(b.address));
+            for (const item of saved.length ? saved : [{kind:lane,device:'',filed:''}]) {
+                const {kind,device,filed}=item;
+                const confirmed=r.actual || !!saved.length;
+                const due=kind==='general'?'':shift(d,kind==='pvi'?14:21);
+                const left=due?(Date.parse(due)-Date.parse(date))/day:null;
+                const state=filed?'filed':d>date?'planned':!confirmed || !due?'review':
+                    left<0?'late':left<=7?'soon':'pending';
+                result.push({...r,address,kind,device,due,left,filed,state,confirmed,saved:!!saved.length});
+            }
+        }
+        return result.sort((a,b)=> (a.due || a.d).localeCompare(b.due || b.d) || a.address.localeCompare(b.address));
     }
 
     function normalize(data) {
@@ -50983,12 +51078,15 @@ const mapPlanner = (() => {
             if (!isValidMapCompletedStoreKey(bin) || !Array.isArray(list)) continue;
             const seen = new Set();
             for (const item of list) {
-                if (!item || !valid(item.d) || item.d > max || !Object.hasOwn(labels,item.lane) ||
-                    !['category','pvi'].includes(item.kind) || (item.lane !== 'general' && item.kind !== item.lane)) continue;
-                if (seen.has(item.lane + item.d)) continue;
-                seen.add(item.lane + item.d);
-                const filed = valid(item.filed) && item.filed >= item.d && item.filed <= max ? item.filed : '';
-                (out[bin] ||= []).push({lane:item.lane,kind:item.kind,d:item.d,filed});
+                if (!item || !valid(item.d) || item.d>max || !lanes.includes(item.lane)) continue;
+                const {lane,d,kind}=item;
+                if (!kindsFor(lane).includes(kind) && !(kind==='category' && lane!=='pvi')) continue;
+                const device=deviceId(item.device);
+                const key=JSON.stringify([lane,d,kind,device]);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const filed=valid(item.filed) && item.filed>=d && item.filed<=max ? item.filed : '';
+                (out[bin] ||= []).push({lane,d,kind,device,filed});
             }
         }
         return out;
@@ -50996,7 +51094,7 @@ const mapPlanner = (() => {
 
     function summary() {
         const all = collect(today());
-        return '<div class="vpSummary">' + [['late','Overdue'],['soon','Due in 7 days'],['review','Needs review'],['filed','Filed']].map(([id,title]) =>
+        return '<div class="vpSummary">' + Object.entries(stages).map(([id,title]) =>
             `<button onclick="mapPlanner.open('filings','${id}')"><b>${all.filter(r=>r.state===id).length}</b>${title}</button>`).join('') + '</div>';
     }
 
@@ -51004,7 +51102,7 @@ const mapPlanner = (() => {
         const start = new Date(month+'-01');
         const days = new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
         const counts = new Map();
-        for (const r of list) counts.set(r.d,(counts.get(r.d)||0)+1);
+        for (const r of new Map(list.map(r=>[r.key,r])).values()) counts.set(r.d,(counts.get(r.d)||0)+1);
         return `<div class="vpNav"><button data-step="-1" aria-label="Previous month">‹</button>
             <strong>${start.toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}</strong>
             <button data-step="1" aria-label="Next month">›</button><button data-today>Today</button></div>
@@ -51018,18 +51116,38 @@ const mapPlanner = (() => {
     }
 
     function row(r) {
-        const title = r.filed ? 'Filed '+fmt(r.filed)+(r.filed>r.due?' · Late':'') :
-            !r.due ? 'Choose test type' : !r.confirmed ? 'Est. '+fmt(r.due) :
-            'Due '+fmt(r.due)+' · '+(r.left===0?'Today':Math.abs(r.left)+(r.left<0?' days overdue':' days left'));
-        return `<article data-id="${r.id}">
-            <div><button class="vpLink" data-map title="Show on map">${esc(String(r.address))}</button>
-            <small>${mode==='filings' && hiddenFilings.has(r.key)?'Cleared · ':''}${esc(r.bin)} · ${labels[r.kind]} · ${fmt(r.d)}</small></div>
-            <div><strong class="vp-${r.state}">${title}</strong><small>${r.confirmed?'Test date confirmed':r.d<=now?'Confirm actual date':'Scheduled'}</small></div>
-            <button data-edit>${mode==='calendar'?'Filing':r.confirmed?'Update':'Review'}</button>
+        const projected=!r.confirmed;
+        const remaining=r.left===0?'Due today':Math.abs(r.left)+' day'+(Math.abs(r.left)===1?'':'s')+(r.left<0?' overdue':' left');
+        const timing=r.filed ? (r.filed>r.due?'Filed late':'Filed') :
+            r.state==='review' ? (r.due && r.left<0?'Estimated deadline passed · Review':'Needs review') :
+            projected?'Scheduled':remaining;
+        const label=r.kind==='category'?'CAT 1 or CAT 5?':labels[r.kind];
+        const canFile=r.confirmed && !r.filed && kindsFor(r.lane).includes(r.kind);
+        const archive=isArchived(r);
+        const fact=(k,v)=>`<div><small>${k}</small><b>${v}</b></div>`;
+        const span=r.kind==='pvi'?14:21;
+        return `<article data-id="${r.id}" class="vpCard">
+            <div class="vpLine"><div><strong>${esc(r.address)}</strong>
+            <small>${archive?'Archived · ':''}BIN ${esc(r.bin)} · ${r.filed?labels[r.kind]:label} · ${esc(r.device || 'Building')}</small></div>
+            <b class="vpBadge vp-${r.state}">${timing}</b></div>
+            <div class="vpFacts">
+                ${fact(projected?'Scheduled test':'Test date',fmt(r.d))}
+                ${fact(projected?'Est. deadline':'Filing deadline',r.due?fmt(r.due):'Choose type')}
+                ${fact('Filed on',r.filed?fmt(r.filed):'—')}
+            </div>
+            ${r.due && r.confirmed && !r.filed?`<progress aria-label="Days elapsed in filing window" max="${span}" value="${Math.max(0,Math.min(span,span-r.left))}" class="vp-${r.state}"></progress>`:''}
+            ${r.kind==='cat5'||r.kind==='category'?'<small>Check the separate CAT 5 anniversary cutoff with DOB.</small>':''}
+            <div class="vpActions">
+              ${canFile?'<button data-file class="vpPrimary">Mark as filed</button>':''}
+              ${r.d<=now?`<button data-edit class="${canFile?'':'vpPrimary'}">${!r.confirmed?'Review':!r.filed && r.kind==='category'?'Choose CAT type':'Edit'}</button>`:''}
+              <button data-map>View on map</button>
+              ${mode==='filings'?`<button data-archive>${archive?'Restore':'Archive'}</button>`:''}
+            </div>
             <div class="vpEdit" hidden></div></article>`;
     }
 
     function render(reset=true) {
+        lockFilters(false);
         if (reset) { limit=60; body.scrollTop=0; }
         const q=search.value.trim().toLowerCase();
         const cal=mode==='calendar';
@@ -51051,20 +51169,37 @@ const mapPlanner = (() => {
             const value=r[field.value];
             return !!value && (!start || value>=start) && (!end || value<=end);
         }
-        const clearedCount=cal?0:rows.filter(r=>hiddenFilings.has(r.key)).length;
-        const pending=rows.length-clearedCount;
-        const controls=cal?'':`
-            ${pending?'<button type="button" data-clear-filings>Clear All</button>':''}
-            ${hiddenFilings.size?'<button type="button" data-restore-filings>Restore All</button>':''}
-            ${clearedCount?`<button type="button" data-toggle-cleared>${includeCleared?'Hide':'Show'} cleared (${clearedCount})</button>`:''}`;
-        const list=rows.filter(r=>withinRange(r) && (cal || includeCleared || !hiddenFilings.has(r.key)) && (!type.value || type.value===r.kind) && (!status.value || status.value===r.state)
-            && (r.address+' '+r.bin).toLowerCase().includes(q));
-        if (filtering) list.sort((a,b)=>a[field.value].localeCompare(b[field.value]));
-        const visible=cal ? list.filter(r=>selected?r.d===selected:r.d.startsWith(month)).sort((a,b)=>a.d.localeCompare(b.d)) : list;
-        body.innerHTML=(cal?calendar(list):`<p>Report deadlines from the test date · PVI +14 days · CAT 1 / CAT 5 +21 days. Verify the separate CAT 5 anniversary cutoff with DOB.</p>`)+
-            `<div class="vpNav"><strong>${cal?(selected?fmt(selected):'Month agenda'):'Filing records'} · ${visible.length}</strong>
-            ${cal && selected?'<button data-month>Full month</button>':controls}</div>`+
-            (visible.slice(0,limit).map(row).join('') || (!cal && clearedCount && !pending && !includeCleared ? '<p>Tracker cleared. New tests will appear here. Use File → Save to keep this change.</p>' : '<p>No matching tests. Add dates in the MAP building schedule or adjust the filters.</p>'))+
+        const matches=rows.filter(r=>withinRange(r) && (!type.value || type.value===r.kind)
+            && (r.address+' '+r.bin+' '+r.device).toLowerCase().includes(q));
+        const list=matches.filter(r=>cal || (tab==='archive'?isArchived(r):includeCleared || !isArchived(r)));
+        const missed=list.filter(r=>r.state==='review' && r.left<0).length;
+        const subset=list.filter(r=>(cal || tab==='all' || tab==='archive' || (tab==='filed')===!!r.filed)
+            && (!status.value || status.value===r.state));
+        if (filtering) subset.sort((a,b)=>a[field.value].localeCompare(b[field.value]));
+        else if (!cal && tab==='open') {
+            // Requests for confirmation need attention even when the original date is old.
+            const priority=r=>r.state==='late'?0:r.state==='review' && r.left<0?1:r.state==='soon'?2:r.state==='review'?3:r.state==='pending'?4:5;
+            subset.sort((a,b)=>priority(a)-priority(b));
+        }
+        else if (!cal && tab==='filed') subset.sort((a,b)=>b.filed.localeCompare(a.filed));
+        visible=cal ? subset.filter(r=>selected?r.d===selected:r.d.startsWith(month)).sort((a,b)=>a.d.localeCompare(b.d)) : subset;
+        const scope=(id,title,count)=>`<button data-tab="${id}" aria-pressed="${tab===id}">${title} · ${count}</button>`;
+        const active=matches.filter(r=>includeCleared || !isArchived(r));
+        const controls=`<div class="vpTabs">
+            ${scope('open','Open',active.filter(r=>!r.filed).length)}
+            ${scope('filed','Filed',active.filter(r=>r.filed).length)}
+            ${scope('archive','Archived',matches.filter(isArchived).length)}
+            ${tab==='all'?scope('all','All',matches.length):''}</div>
+            ${includeCleared?'<small>Dashboard and alert results include archived reports.</small>':''}
+            ${tab==='open'?`<div class="vpStages">${Object.entries(stages).filter(([id])=>id!=='filed').map(([id,title])=>
+                `<button data-stage="${id}" aria-pressed="${status.value===id}"><b>${list.filter(r=>r.state===id).length}</b>${title}</button>`).join('')}</div>`:''}
+            ${tab==='open' && missed && (!status.value || status.value==='review')?`<button class="vpWarning" data-missed>${missed} past estimated deadline · Check unconfirmed tests</button>`:''}
+            ${message?`<p role="status">${esc(message)}</p>`:''}
+            <div class="vpLine vpCount"><b>${status.value?stages[status.value]:'Reports'} · ${visible.length}</b>
+            ${visible.length && !includeCleared?`<button data-batch>${tab==='archive'?'Restore':'Archive'} matching (${visible.length})</button>`:''}</div>`;
+        const empty=rows.length?'No matching reports. Check your filters or switch tabs.':'Add a test date in MAP to get started.';
+        body.innerHTML=(cal?calendar(subset)+`<div class="vpNav"><strong>${selected?fmt(selected):'Month agenda'} · ${visible.length} reports</strong>${selected?'<button data-month>Full month</button>':''}</div>`:controls)+
+            (visible.slice(0,limit).map(row).join('') || `<p>${cal?'No tests for this selection.':empty}</p>`)+
             (visible.length>limit?'<button data-more>Show more</button>':'');
     }
 
@@ -51080,7 +51215,11 @@ const mapPlanner = (() => {
         resetDates();
         dates.open=false;
         // Dashboard and alert links must still reach the underlying records.
+        tab=filter==='filed'?'filed':bin?'all':'open';
         includeCleared=!!(bin || filter);
+        message='';
+        status.hidden=view!=='calendar';
+        dialog.classList.toggle('vpTracker',view!=='calendar');
         search.value=bin;
         type.value='';
         status.value=filter;
@@ -51095,39 +51234,178 @@ const mapPlanner = (() => {
         position(last?.x ?? map.left + 12, last?.y ?? map.top + 48);
     }
 
-    function editor(r) {
-        if (r.d>now) return 'This is a projected deadline. Confirm the test on or after the inspection date.';
-        return `<form>
-            <p>Confirm the inspection took place on <b>${fmt(r.d)}</b>. If it moved, update the test date in MAP first. Mark filed only when all reports for this building, type and date have been submitted.</p>
-            ${r.lane==='general'?`<label>Test type <select required><option value="">Choose…</option><option value="pvi" ${r.kind==='pvi'?'selected':''}>PVI</option><option value="category" ${r.kind==='category'?'selected':''}>Category</option></select></label>`:''}
-            <label>Filed on (optional) <input type="date" min="${r.d}" max="${now}" value="${r.filed}"></label>
-            <button type="submit">${r.confirmed?'Save update':'Confirm test date'}</button>
-            ${r.confirmed?'<button type="button" data-reset>Undo confirmation</button>':''}</form>`;
+    // Read-only DOB evidence. A latest filing date alone cannot identify a specific test.
+    const references=new Map();
+    function showEvidence(part,r,devices,source) {
+        const kind=part.querySelector('select').value;
+        const number=deviceId(part.querySelector('[data-device]').value);
+        const hint=part.querySelector('small');
+        hint.textContent='';
+        if (!kind) return;
+        if (!number) {
+            hint.textContent='Building entry covers all applicable devices for this test type.';
+            return;
+        }
+        const field={cat1:'cat1_latest_report_filed',cat5:'cat5_latest_report_filed',pvi:'periodic_latest_inspection'}[kind];
+        const dates=new Set(devices.filter(x=>deviceId(x.device_number)===number)
+            .map(x=>String(x[field] || '').slice(0,10)).filter(d=>valid(d) && d<=now));
+        const [date]=dates;
+        const note=dates.size!==1?'No unique date available. Verify in DOB NOW.':
+            kind==='pvi'?'Latest PVI inspection '+fmt(date)+'. Filing date unavailable.':
+            'Latest '+labels[kind]+' filing '+fmt(date)+(date<r.d?' predates this test.':' · Verify it belongs to this test.');
+        hint.textContent=source+' · '+note;
+    }
+
+    function referenceTable(form,devices,source) {
+        const box=form.querySelector('[data-evidence]');
+        const date=value=>{
+            const d=String(value || '').slice(0,10);
+            return valid(d) && d<=now ? fmt(d) : '—';
+        };
+        const lines=devices.filter(x=>x?.device_number).map(x=>
+            `<tr><th>${esc(x.device_number)}</th><td>${date(x.periodic_latest_inspection)}</td>
+             <td>${date(x.cat1_latest_report_filed)}</td><td>${date(x.cat5_latest_report_filed)}</td></tr>`);
+        box.hidden=!lines.length;
+        box.innerHTML=`<summary>${source} · Latest dates by device (${lines.length})</summary>
+            <table><thead><tr><th>Device</th><th>PVI inspection</th><th>CAT 1 filed</th><th>CAT 5 filed</th></tr></thead>
+            <tbody>${lines.join('')}</tbody></table>`;
+    }
+
+    async function checkDob(form,r) {
+        const local=getMapGroupForBin(r.bin)?.devices || [];
+        let devices=local, source='Saved MAP';
+        const update=()=>form.querySelectorAll('.vpPart').forEach(part=>showEvidence(part,r,devices,source));
+        form.oninput=update;
+        form.onchange=update;
+        update();
+        referenceTable(form,devices,source);
+        if (!/^\d{7}$/.test(r.bin)) return;
+        const info=form.querySelector('[data-reference]');
+        info.textContent='Checking NYC Open Data…';
+        try {
+            let lookup=references.get(r.bin);
+            if (!lookup || Date.now()-lookup.time>300000) {
+                const url='https://data.cityofnewyork.us/resource/e5aq-a4j2.json?bin='+r.bin+'&$limit=5000';
+                const result=fetch(url,{signal:AbortSignal.timeout(10000)}).then(async response=>{
+                    if (!response.ok) throw Error('DOB unavailable');
+                    const data=await response.json();
+                    if (!Array.isArray(data) || data.length>=5000) throw Error('Incomplete results');
+                    return data.filter(x=>String(x?.bin)===r.bin && x.device_number);
+                });
+                lookup={time:Date.now(),result};
+                references.set(r.bin,lookup);
+            }
+            devices=await lookup.result;
+            source='NYC Open Data';
+            referenceTable(form,devices,source);
+            info.textContent=devices.length?'Reference only. Verify each filing in DOB NOW.':'No matching DOB devices found. Verify manually.';
+            form.querySelector('datalist').innerHTML=deviceOptions([...local,...devices]);
+        } catch {
+            references.delete(r.bin);
+            info.textContent='DOB lookup unavailable. Check DOB NOW manually.';
+        }
+        update();
+    }
+
+    function deviceOptions(devices) {
+        return Array.from(new Set(devices.map(x=>deviceId(x.device_number)).filter(Boolean)),
+            id=>`<option value="${esc(id)}"></option>`).join('');
+    }
+
+    function partFields(r,item,index,required=false) {
+        const kinds=kindsFor(r.lane);
+        return `<div class="vpPart">
+            <label>Test<select required>${kinds.length>1?'<option value="">Choose…</option>':''}
+            ${kinds.map(k=>`<option value="${k}" ${item.kind===k?'selected':''}>${labels[k]}</option>`).join('')}</select></label>
+            <label>Device<input data-device list="vpDevices${r.id}" placeholder="Building" value="${esc(item.device)}"></label>
+            <label>Filed on<input type="date" min="${r.d}" max="${now}" value="${item.filed}" ${required?'required':''}></label>
+            ${index?'<button type="button" data-remove>Remove</button>':''}<small></small></div>`;
+    }
+
+    function editor(r,filing) {
+        const group=rows.filter(x=>x.key===r.key);
+        const items=filing?[r]:[r,...group.filter(x=>x!==r)];
+        return `<form data-filing="${filing}">
+            <p><b>${filing?'Record filing':'Confirm test'} · ${fmt(r.d)}</b></p>
+            <p>${filing?'Enter the date submitted for '+esc(r.device || 'the entire building')+'.':
+                'Confirm the actual test date above. If it changed, correct MAP first. List each tested device or leave Device blank for the whole building. Leave Filed on blank for open reports.'}</p>
+            ${!filing && items.length>1?'<p>Editing all reports for this test, including filed and archived reports.</p>':''}
+            <datalist id="vpDevices${r.id}">${deviceOptions(getMapGroupForBin(r.bin)?.devices || [])}</datalist>
+            <div data-parts>${items.map((x,i)=>partFields(r,x,i,filing)).join('')}</div>
+            <small data-reference></small><details data-evidence hidden></details>
+            <p role="alert"></p><div class="vpActions">
+            ${filing?'':'<button type="button" data-add>+ Add device or test</button>'}
+            <button type="submit" class="vpPrimary">${filing?'Save filing':r.confirmed?'Save changes':'Confirm test date'}</button>
+            <button type="button" data-cancel>Cancel</button>
+            ${!filing && r.saved?'<button type="button" data-reset>Reset test reports</button>':''}</div></form>`;
     }
 
     function save(r,form) {
-        if (!form && !confirm('Remove this confirmation and its filing status?')) return;
+        const single=form?.dataset.filing==='true';
+        const group=rows.filter(x=>x.key===r.key);
         const items=(records[r.bin]||[]).filter(x=>x.lane!==r.lane || x.d!==r.d);
-        const filed=form?.querySelector('input').value || '';
-        const kind=form?.querySelector('select')?.value || r.lane;
-        if (form) items.push({lane:r.lane,d:r.d,kind,filed});
+        const next=[];
+        if (!form && !confirm('Remove all manual reports and filing dates for this test? MAP completion dates will remain.')) return;
+        if (form) {
+            const error=text=>{
+                const notice=form.querySelector('[role=alert]');
+                notice.textContent=text;
+                notice.scrollIntoView({block:'nearest'});
+            };
+            for (const part of form.querySelectorAll('.vpPart')) {
+                const kind=part.querySelector('select').value;
+                const device=deviceId(part.querySelector('[data-device]').value);
+                const filed=part.querySelector('[type=date]').value;
+                if (next.some(x=>x.kind===kind && (!device || !x.device || x.device===device)))
+                    return error('Use one building entry or distinct device numbers for each test type.');
+                next.push({lane:r.lane,d:r.d,kind,device,filed});
+            }
+            if (single) for (const x of group) {
+                if (x!==r) next.push({lane:x.lane,d:x.d,kind:x.kind,device:x.device,filed:x.filed});
+            }
+            if (!single && group.some(x=>x.saved && !next.some(y=>x.kind===y.kind && x.device===y.device && (!x.filed || x.filed===y.filed)))
+                && !confirm('Replace the previous report details for this test? Removed reports and their filing dates will be lost.')) return;
+        }
+        // Preserve archive status when a building entry is split into individual reports.
+        const allArchived=group.every(isArchived);
+        const archived=group.filter(isArchived);
+        hiddenFilings.delete(r.key);
+        for (const x of group) hiddenFilings.delete(archiveKey(x));
+        for (const item of next) {
+            if (allArchived || archived.some(x=>x.device===item.device && x.kind===item.kind)) {
+                const key=archiveKey({...item,bin:r.bin});
+                hiddenFilings.set(key,JSON.parse(key));
+            }
+        }
+        if (!next.length && allArchived) hiddenFilings.set(r.key,JSON.parse(r.key));
+        items.push(...next);
         if (items.length) records[r.bin]=items;
         else delete records[r.bin];
-        addMapActivity(form?'Updated DOB filing':'Removed DOB confirmation',{bin:r.bin,type:'Filing',date:r.d,details:labels[kind]+(filed?' · Filed '+filed:'')});
-        const scroll=body.scrollTop;
+        addMapActivity(form?'Updated DOB filing':'Reset filing reports',{bin:r.bin,type:'Filing',date:r.d,
+            details:next.map(x=>[labels[x.kind],x.device,x.filed || 'Open'].filter(Boolean).join(' ')).join(', ')});
+        const count=next.filter(x=>x.filed).length;
+        message=!form?'Manual reports reset.':count+' of '+next.length+' filed for this test. Save your MAP file to keep changes.';
         refresh();
-        body.scrollTop=scroll;
         scheduleMapDashboardRender();
-            window.dispatchEvent(new Event('vt-alert-change'));
+        window.dispatchEvent(new Event('vt-alert-change'));
     }
 
-    field.onchange=from.oninput=through.oninput=()=>render();
-    search.oninput=type.onchange=status.onchange=()=>render();
+    // Keep filter edits from silently discarding an in-progress device list.
+    function lockFilters(locked) {
+        dialog.querySelectorAll('.vpTools input,.vpTools select,.vpTools button').forEach(el=>el.disabled=locked);
+    }
+    function refilter() {message='';render();}
+    field.onchange=from.oninput=through.oninput=()=>{
+        if (field.value==='filed' && tab==='open') {tab='filed';status.value='';}
+        refilter();
+    };
+    search.oninput=type.onchange=status.onchange=refilter;
     dialog.onsubmit=e=>{e.preventDefault();save(rows[e.target.closest('article').dataset.id],e.target)};
     dialog.onclick=e=>{
         const b=e.target.closest('button');
         if (!b || b.type==='submit' && b.form) return;
         const a=b.dataset;
+        if (body.querySelector('form') && !b.form && !('mini' in a) && !('map' in a) && !confirm('Discard unsaved report edits?')) return;
         if ('close' in a) dialog.close();
         else if ('mini' in a) minimize(!dialog.classList.contains('vpMini'));
         else if (a.mode) open(a.mode);
@@ -51136,22 +51414,44 @@ const mapPlanner = (() => {
             selected='';render();
         } else if ('today' in a) {month=now.slice(0,7);selected=now;render();}
         else if (a.day || 'month' in a) {selected=a.day||'';render();}
-        else if ('clearRange' in a) {resetDates();render();}
-        else if ('clearFilings' in a) changeVisibility(false);
-        else if ('restoreFilings' in a) changeVisibility(true);
-        else if ('toggleCleared' in a) {includeCleared=!includeCleared;render();}
+        else if ('clearRange' in a) {resetDates();refilter();}
+        else if (a.tab) {
+            tab=a.tab;status.value='';includeCleared=tab==='all';
+            if (tab==='open' && field.value==='filed') resetDates();
+            refilter();
+        }
+        else if ('missed' in a) {status.value='review';refilter();}
+        else if (a.stage) {status.value=status.value===a.stage?'':a.stage;refilter();}
+        else if ('batch' in a) changeVisibility(tab==='archive',visible);
         else if ('more' in a) {limit+=60;render(false);}
         else {
             const item=b.closest('article');
             if (!item) return;
             const r=rows[item.dataset.id];
+            const box=item.querySelector('.vpEdit');
             if ('map' in a) {minimize(true);openMapDashboardBuilding(r.bin);}
-            if ('edit' in a) {
-                const box=item.querySelector('.vpEdit');
-                box.hidden=!box.hidden;
-                box.innerHTML=box.hidden?'':editor(r);
-                if (!box.hidden) box.scrollIntoView({block:'nearest'});
+            if ('archive' in a) changeVisibility(isArchived(r),[r]);
+            if ('cancel' in a) {box.replaceChildren();box.hidden=true;lockFilters(false);}
+            if ('edit' in a || 'file' in a) {
+                const filing='file' in a;
+                body.querySelectorAll('.vpEdit').forEach(el=>{el.replaceChildren();el.hidden=true;});
+                box.hidden=false;
+                box.innerHTML=editor(r,filing);
+                const form=box.querySelector('form');
+                if (filing) {
+                    form.querySelector('select').disabled=true;
+                    form.querySelector('[data-device]').readOnly=true;
+                }
+                lockFilters(true);
+                checkDob(form,r);
+                box.scrollIntoView({block:'nearest'});
             }
+            if ('add' in a) {
+                box.querySelector('[data-parts]').insertAdjacentHTML('beforeend',partFields(r,{kind:r.kind,device:'',filed:''},1));
+                box.querySelector('.vpPart:last-child [data-device]').focus();
+                b.form.oninput();
+            }
+            if ('remove' in a) b.closest('.vpPart').remove();
             if ('reset' in a) save(r,null);
         }
     };
@@ -51185,7 +51485,10 @@ const mapPlanner = (() => {
     bar.onlostpointercapture=()=>{drag=null};
     dialog.addEventListener('keydown',e=>{
         e.stopPropagation();
-        if (e.key==='Escape') dialog.close();
+        if (e.key==='Escape') {
+            e.preventDefault();
+            if (!body.querySelector('form') || confirm('Discard unsaved report edits?')) dialog.close();
+        }
         const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
         if (dir && e.target.matches('.vpHandle')) {
             e.preventDefault();
@@ -51208,30 +51511,28 @@ const mapPlanner = (() => {
     // Keep visibility separate from inspection evidence and filing reminders.
     let hiddenFilings=new Map(), includeCleared=false;
     function load(data,hidden) {
+        references.clear();
         dialog.close();
         records=normalize(data);
         hiddenFilings=new Map();
         if (!Array.isArray(hidden)) return;
         for (const entry of hidden) {
-            if (!Array.isArray(entry) || entry.length!==3) continue;
+            if (!Array.isArray(entry) || ![3,5].includes(entry.length)) continue;
             const [bin,lane,d]=entry;
             if (typeof bin==='string' && isValidMapCompletedStoreKey(bin) &&
-                typeof lane==='string' && Object.hasOwn(labels,lane) && valid(d))
+                lanes.includes(lane) && valid(d) && (entry.length===3 || (Object.hasOwn(labels,entry[3]) && typeof entry[4]==='string')))
                 hiddenFilings.set(JSON.stringify(entry),entry);
         }
     }
-    function changeVisibility(restore) {
-        const current=collect(today());
-        const targets=current.filter(r=>!hiddenFilings.has(r.key));
-        if (!restore && !targets.length) return;
-        const message=restore?'Restore all cleared records to the filing tracker?':
-            `Clear all ${targets.length} current records from the tracker, including any outside the filters? Calendar dates, filing history, dashboard counts and alerts will stay intact. You can restore the records later.`;
-        if (!confirm(message+(body.querySelector('form')?' Unsaved edits will be lost.':''))) return;
-        if (restore) hiddenFilings.clear();
-        else for (const r of targets) hiddenFilings.set(r.key,[r.bin,r.lane,r.d]);
-        includeCleared=false;
-        resetDates();
-        search.value=type.value=status.value='';
+    function changeVisibility(restore,targets) {
+        if (!targets.length || !confirm((restore?'Restore ':'Archive ')+targets.length+' matching report(s)? Calendar dates, dashboard counts and alerts stay active.')) return;
+        for (const r of targets) {
+            if (restore) {
+                hiddenFilings.delete(r.key);
+                hiddenFilings.delete(archiveKey(r));
+            } else hiddenFilings.set(archiveKey(r),JSON.parse(archiveKey(r)));
+        }
+        message=restore?'Restored to the tracker.':'Moved to Archived. Reminders remain active.';
         refresh();
     }
     function notificationData() {const date=today();return {date,rows:collect(date),fmt,labels}}
@@ -51318,7 +51619,7 @@ const mapInbox = (() => {
         }
         for (const r of rows) {
             if (r.filed) continue;
-            const label=labels[r.kind], key=[r.lane,r.d];
+            const label=labels[r.kind]+(r.device?' · '+r.device:''), key=[r.lane,r.d,...(r.device?[r.device,r.kind]:[])];
             const note=label+' · '+fmt(r.d);
             if (r.confirmed && r.left<=Number(lead.value)) {
                 const stage=r.left<0?'overdue':r.left===0?'today':r.left===1?'tomorrow':'soon';
@@ -51326,7 +51627,7 @@ const mapInbox = (() => {
                 add(r.bin,r.address,r.left<=0?0:2,'Filings',[...key,r.kind,stage],title,note+' · Due '+fmt(r.due),r.due,r);
             } else if (!r.confirmed && r.d<=date) {
                 const past=r.d<date;
-                add(r.bin,r.address,1,'Inspections',[...key,past?'check':'scheduled'],past?'Confirm test date':'Scheduled today',
+                add(r.bin,r.address,1,'Inspections',[...key,past?'check':'scheduled'],past && r.due && r.left<0?'Confirm test · estimated deadline passed':past?'Confirm test date':'Scheduled today',
                     note+(r.due?' · Est. filing '+fmt(r.due):' · Choose test type'),r.d,r);
             } else if (!r.confirmed && Date.parse(r.d)-Date.parse(date)===86400000) {
                 add(r.bin,r.address,2,'Inspections',[...key,'next'],'Scheduled tomorrow',note,r.d,r);
