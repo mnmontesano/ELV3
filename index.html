@@ -11686,6 +11686,7 @@ function inspectionArchiveRows(snapshot, year) {
         const appointments = inspectionLanes.flatMap(lane=>[...new Set(scheduled.flatMap(s=>s[lane]))]
             .filter(d=>mapScheduleDateYear(d)===year).map(d=>lane.toUpperCase()+' '+d));
         const results = [];
+        const progress = {};
         const missing = [], awaiting = [];
         for (const device of group.devices || []) {
             if (!mapDobDeviceIsActiveForCompletion(device)) continue;
@@ -11696,6 +11697,11 @@ function inspectionArchiveRows(snapshot, year) {
                 ['CAT 1','Category',info.requiresCat1,info.hasCat1,info.cat1Date,info.cat1Bypassed],
                 ['CAT 5','Category',info.requiresCat5,info.hasCat5,info.cat5Date,info.cat5Bypassed]
             ]) {
+                if (required || (label==='CAT 5' && info.countsCat5ForYear)) {
+                    const count = progress[label] ||= {done:0,total:0};
+                    count.total++;
+                    if (done) count.done++;
+                }
                 const labelText = deviceId+' · '+label;
                 if (done) results.push(labelText+' '+formatLocalDateInputValue(date));
                 else if (bypass) results.push(labelText+' bypassed');
@@ -11705,10 +11711,13 @@ function inspectionArchiveRows(snapshot, year) {
                 }
             }
         }
-        if (mark) results.push(getMapCompletedTestLabel(type)+' '+[...dates.pvi,...dates.category].filter(d=>mapScheduleDateYear(d)===year).join(', '));
+        if (mark) {
+            const shown = type!=='Full' ? type : !covered('PVI') ? 'Category' : !covered('Category') ? 'PVI' : type;
+            results.push(getMapCompletedTestLabel(shown)+' '+[...dates.pvi,...dates.category].filter(d=>mapScheduleDateYear(d)===year).join(', '));
+        }
         if (snapshot.inProcess?.[bin]) results.push('In Process');
         if (snapshot.hold?.[bin]) results.push('On Hold');
-        rows.push({name:(group.address || group.label || mark?.address || '')+' · '+bin,results,missing,awaiting,appointments,note:snapshot.notes?.[bin] || ''});
+        rows.push({name:(group.address || group.label || mark?.address || '')+' · '+bin,results,missing,awaiting,appointments,progress,note:snapshot.notes?.[bin] || ''});
     }
     return rows;
 }
@@ -11755,6 +11764,16 @@ function showInspectionYears(mode='history', selectedYear) {
         const filtered=rows.filter(row=>(report.value==='history'||row[report.value].length) &&
             (!q || JSON.stringify(row).toLowerCase().includes(q)));
         el('[data-count]').textContent = filtered.length+' of '+rows.length+' locations · '+rows.filter(r=>r.missing.length).length+' outstanding · '+rows.filter(r=>r.awaiting.length).length+' awaiting DOB';
+        const progress = ['PVI','CAT 1','CAT 5'].map(label=>{
+            let done=0,total=0;
+            for (const row of rows) {
+                done+=row.progress[label]?.done || 0;
+                total+=row.progress[label]?.total || 0;
+            }
+            return label+' '+done+'/'+total;
+        });
+        el('[data-count]').textContent += mapInspectionHistory[Number(years.value)]?.datesOnly ?
+            ' · Partial history only' : ' · DOB records by device · '+progress.join(' · ');
         list.replaceChildren();
         for (const row of filtered.slice(0,limit)) {
             const item=document.createElement('article');
@@ -11779,7 +11798,7 @@ function showInspectionYears(mode='history', selectedYear) {
         rows=inspectionArchiveRows(snapshot,year);
         limit=75;
         render();
-        if (snapshot.datesOnly) el('[data-count]').textContent+=' · Only appointment records available';
+
     }
     years.onchange=refresh;
     report.onchange=search.oninput=()=>{limit=75;render()};
@@ -11801,7 +11820,7 @@ function announceInspectionRollover(view, previous) {
 function checkInspectionYear() {
     if (mapInspectionYear>=new Date().getFullYear()) return;
     if (!window.lastBulkSearchResults?.binGroups) return;
-    const view=buildMapViewExportPayload().view;
+    const view=structuredClone(buildMapViewExportPayload().view);
     restoreMapViewState(view);
 }
 setInterval(checkInspectionYear,30000);
