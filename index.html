@@ -18592,25 +18592,39 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             return type === normalizedType || type === 'Full';
         }
 
+        function mapAnnualTestCoverage(bin, year, group, entry, facts = getMapBuildingCompletionFacts(group, year, bin)) {
+            const saved = type => getMapSavedTestCompletionForYear(bin, type, year, entry || null).isComplete;
+            const pvi = facts.pviComplete || saved('PVI');
+            const category = facts.categoryComplete || saved('Category');
+            return {pvi, category, general: pvi && category};
+        }
+
+        // Limit cached decisions to one render. A DOB refresh must see the new device dates.
+        function mapScheduleCompletionLookup(groups, completed, history, cache = new Map()) {
+            return (bin, type, date) => {
+                const year = mapScheduleDateYear(date);
+                const key = bin + ':' + year;
+                if (!cache.has(key)) {
+                    const snapshot = history?.[year];
+                    const group = snapshot?.lastBulkSearchResults?.binGroups?.[bin] || groups[bin];
+                    const entry = snapshot?.completed?.[bin] || completed[bin];
+                    cache.set(key, mapAnnualTestCoverage(bin, year, group, entry));
+                }
+                return cache.get(key)[type] === true;
+            };
+        }
+
         function mapViewPassesHideScheduledCompletedFilter(view, bin, building) {
             const key = String(bin);
-            const monthLabels = view.monthLabels || {};
-            if (mapViewHasScheduledDates(view, key, building)) return false;
+            if (activeMonthFilters.size && !activeMonthFilters.has(view.monthLabels?.[key])) return false;
             const year = getMapDisplayedCalendarYear();
             const group = view.lastBulkSearchResults?.binGroups?.[key] || getMapGroupForBin(key) || building;
-            const facts = getMapBuildingCompletionFacts(group, year, key);
             const entry = mapViewGetCompletedEntry(view, key, building);
-            const saved = type => {
-                const dates = entry?.completedDates?.[type === 'PVI' ? 'pvi' : 'category'];
-                if (Array.isArray(dates) && dates.length && !dates.some(d => mapScheduleDateYear(d) === year)) return false;
-                return mapSavedEntryCoversTestForYear(entry, type, year);
-            };
-            if ((facts.categoryComplete || saved('Category')) && (facts.pviComplete || saved('PVI'))) return false;
             // Undated legacy completions only apply to the active map.
             if (!isMapFutureYearView() && entry && !entry.completedAt && !entry.timestamp && !entry.completedDates &&
                 ['Full','Legacy'].includes(mapViewGetCompletionType(view,key,building))) return false;
-            if (activeMonthFilters.size > 0 && !activeMonthFilters.has(monthLabels[key])) return false;
-            return true;
+            const done = mapAnnualTestCoverage(key, year, group, entry);
+            return ['category','pvi'].some(type => !done[type] && !mapViewHasScheduledType(view, key, type, building));
         }
 
         function getMapViewFilterDisplayLabel(filterValue) {
@@ -22765,9 +22779,8 @@ if (rolled) announceInspectionRollover(view,previous);
             return '';
         }
 
-        function getMapSavedTestCompletionForYear(bin, testType, year) {
+        function getMapSavedTestCompletionForYear(bin, testType, year, entry = getMapCompleted()[bin]) {
             const targetYear = Number(year) || mapToday().getFullYear();
-            const entry = getMapCompleted()[bin];
             if (!entry) return { isComplete: false, entry: null, completionDate: null };
             const completionType = normalizeMapCompletedTestType(entry.completionType || entry.testType);
             const normalizedTarget = normalizeMapCompletedTestType(testType);
@@ -32069,11 +32082,12 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 return itemMap.get(key);
             }
 
+            const scheduleDone = mapScheduleCompletionLookup(binGroups, completed, view ? view.inspectionHistory : mapInspectionHistory);
             Object.keys(schedules).forEach(bin => {
                 const schedule = normalizeMapScheduleRecord(schedules[bin]);
                 ['pvi', 'category', 'general'].forEach(type => {
                     (schedule[type] || []).forEach(date => {
-                        if (date && date <= todayKey) {
+                        if (date && date <= todayKey && !scheduleDone(bin, type, date)) {
                             ensureItem(bin).alerts.push({
                                 kind: 'overdue-schedule',
                                 date,
@@ -37819,6 +37833,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const upcomingEndKey = formatLocalDateInputValue(upcomingEnd);
             const binGroups = (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) || {};
             const bins = Object.keys(binGroups);
+            const completed = getMapCompleted();
+            const coverage = new Map();
+            const scheduleDone = mapScheduleCompletionLookup(binGroups, completed, mapInspectionHistory, coverage);
 
             const stats = {
                 year,
@@ -37839,6 +37856,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
             bins.forEach(bin => {
                 const facts = getMapBuildingCompletionFacts(binGroups[bin], year, bin);
+                coverage.set(bin + ':' + year, mapAnnualTestCoverage(bin, year, binGroups[bin], completed[bin], facts));
                 stats.activeDeviceCount += facts.activeDeviceCount;
                 facts.deviceFacts.forEach(({ info }) => {
                     if (info.requiresPVI) {
@@ -37877,9 +37895,12 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             Object.keys(getMapTestDates()).forEach(bin => {
                 const address = getMapBuildingAddressForBin(bin) || `BIN ${bin}`;
                 getMapTypedScheduleRows(bin).forEach(row => {
-                    const entry = { bin, address, type: row.type, date: row.date };
-                    if (row.date < todayKey) stats.pastDue.push(entry);
-                    else if (row.date <= upcomingEndKey) stats.upcoming.push(entry);
+                    // Keep future appointments visible, including planned retests.
+                    if (row.date > todayKey || !scheduleDone(bin, row.type, row.date)) {
+                        const entry = { bin, address, type: row.type, date: row.date };
+                        if (row.date < todayKey) stats.pastDue.push(entry);
+                        else if (row.date <= upcomingEndKey) stats.upcoming.push(entry);
+                    }
                     if (row.date.slice(0, 4) === String(year)) {
                         const month = parseInt(row.date.slice(5, 7), 10) - 1;
                         if (stats.scheduleByMonth[month]) stats.scheduleByMonth[month][row.type]++;
