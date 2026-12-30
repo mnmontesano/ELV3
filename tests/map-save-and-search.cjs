@@ -13,6 +13,33 @@ function fn(name) {
 const helpers = names => names.split(' ').map(fn).join('\n');
 const dates = helpers('parseMapInspectionDate formatLocalDateInputValue normalizeDobDateValue addMapCalendarMonths');
 
+function checkRetiredJobs() {
+    const deleted={device_status:'Deleted',map_not_applicable:true};
+    const removed={device_status:'REMOVED'};
+    const active={device_status:'Active',map_not_applicable:true};
+    const job={devices:[deleted,removed]};
+    const ctx=vm.createContext({
+        isMapFutureYearView:()=>true, getMapDisplayedCalendarYear:()=>2027,
+        mapInspectionHistory:{},getAdditionalLocationCompletionKey:loc=>loc.bin
+    });
+    vm.runInContext(helpers('isRemovedFromMapJob mapJobRetiredBeforeView'),ctx);
+    const skip=ctx.mapJobRetiredBeforeView;
+    assert.equal(skip(job,'1'),true);
+    for (const devices of [[active],[deleted,active],[removed,{device_status:'Dismantled'}],[{}],[]]) {
+        assert.equal(skip({devices},'1'),false);
+    }
+    assert.equal(skip({...job,isHouse:true}),false);
+    assert.equal(skip({...job,isTransportation:true}),false);
+    ctx.isMapFutureYearView=()=>false;
+    assert.equal(skip(job,'1'),false);
+    ctx.mapInspectionHistory[2026]={lastBulkSearchResults:{binGroups:{1:job}},additionalLocations:[{...job,bin:'2'}]};
+    assert.equal(skip(job,'1'),true);
+    assert.equal(skip({...job,bin:'2'}),true);
+    assert.equal(skip({devices:[active]},'1'),false);
+    assert.equal(skip(job,'3'),false);
+    assert.equal(job.devices.length,2);
+}
+
 function checkYear() {
     const entry={completionType:'Full',completedDates:{category:['2025-01-10'],pvi:['2025-04-01']}};
     const facts={categoryComplete:false,pviComplete:false};
@@ -24,7 +51,7 @@ function checkYear() {
         normalizeMapDateList:x=>x||[], getMapHold:()=>({}),
         getMapAddressAliasNamesForBin:()=>[], getMapUnscheduledJobsFilter:()=>'either'
     });
-    vm.runInContext(helpers('getUnscheduledMapJobRecords selectUnscheduledMapJobs mapViewGetCompletedEntry mapAnnualTestCoverage getMapSavedTestCompletionForYear normalizeMapCompletedTestType normalizeMapCompletedDatesRecord'),ctx);
+    vm.runInContext(helpers('mapJobRetiredBeforeView isRemovedFromMapJob getUnscheduledMapJobRecords selectUnscheduledMapJobs mapViewGetCompletedEntry mapAnnualTestCoverage getMapSavedTestCompletionForYear normalizeMapCompletedTestType normalizeMapCompletedDatesRecord'),ctx);
     const missing=()=>Array.from(ctx.getUnscheduledMapJobRecords(),r=>[r.missingCategory,r.missingPvi]);
     assert.deepEqual(missing(),[[true,true]],'last year must not hide this year');
     entry.completedDates.category.push('2026-01-05');
@@ -194,6 +221,7 @@ function checkFilters() {
 
 (async()=>{
     process.env.TZ='America/New_York';
+    checkRetiredJobs();
     checkYear();
     checkDeviceReportYear();
     await checkSave();

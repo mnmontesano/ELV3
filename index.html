@@ -4890,6 +4890,7 @@
                 const building = Array.isArray(mapBuildingsData)
                     ? mapBuildingsData.find(item => item && String(item.bin) === key)
                     : null;
+                if (mapJobRetiredBeforeView(groups[key], key)) return;
                 const hasCategorySchedule = filterMapScheduleDatesForMapYear(getTestDatesForBin(key, 'category')).length > 0;
                 const hasPviSchedule = filterMapScheduleDatesForMapYear(getTestDatesForBin(key, 'pvi')).length > 0;
                 // A DOB refresh can clear the appointment without creating a manual completion.
@@ -12113,6 +12114,25 @@ let inspectionFileId = null;
             return status.includes('REMOVED') || status.includes('DELETED');
         }
 
+        // N/A is a responsibility flag. Only an explicit DOB status retires a job.
+        // Keep the original records available for history and subsequent DOB updates.
+        function mapJobRetiredBeforeView(group, bin) {
+            const retired = job => Array.isArray(job?.devices) && job.devices.length > 0
+                && job.devices.every(isRemovedFromMapJob);
+            if (!retired(group) || group.isHouse || group.isTransportation) return false;
+            if (isMapFutureYearView()) return true;
+            const year = getMapDisplayedCalendarYear();
+            // On actual rollover, check the last full snapshot (files can skip years).
+            const previous = Object.keys(mapInspectionHistory).map(Number)
+                .filter(y => y < year && !mapInspectionHistory[y].datesOnly).sort((a,b) => b-a)[0];
+            const saved = mapInspectionHistory[previous];
+            if (!saved) return false;
+            if (bin) return retired(saved.lastBulkSearchResults?.binGroups?.[bin]);
+            const key = getAdditionalLocationCompletionKey(group);
+            return !!key && retired(saved.additionalLocations?.find(loc =>
+                getAdditionalLocationCompletionKey(loc) === key));
+        }
+
         function isNotApplicableMapDevice(device) {
             return !!(device && device.map_not_applicable);
         }
@@ -12810,6 +12830,7 @@ let inspectionFileId = null;
             if (!buildingMap) return;
             const options = mapLocationPopupOptions();
             for (const marker of [...mapMarkers, ...additionalLocationMarkers]) {
+                if (!marker) continue;
                 const popup = marker.getPopup();
                 if (!popup) continue;
                 Object.assign(popup.options, options);
@@ -38603,6 +38624,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             let hiddenCount = 0;
             
             for (const [bin, group] of Object.entries(binGroups)) {
+                if (mapJobRetiredBeforeView(group, bin)) continue;
                 let countedHiddenForBin = false;
 
                 // Keep hidden buildings in map data so search can reveal them temporarily.
@@ -38801,14 +38823,13 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 countDisplay.textContent = `${visibleBuildingsWithCoords.length} buildings with ${visibleDevices} devices${hiddenText}`;
             }
 
-            if (buildingsWithCoords.length === 0) {
-                mapContainer.innerHTML = '<div style="display: flex; align-items: center; justify-content: center; height: 100%; color: var(--text-color);"><p>No buildings with location data found. The API may not have coordinates for these addresses.</p></div>';
+            mapBuildingsData = buildingsWithCoords;
+            const additionalLocations = getAdditionalLocations();
+            if (!buildingsWithCoords.length && !additionalLocations.some(loc => !mapJobRetiredBeforeView(loc))) {
+                mapContainer.innerHTML = '<p style="padding:20px">No locations with coordinates to display for this MAP year.</p>';
                 return;
             }
-            
-            // Store buildings data for search functionality
-            mapBuildingsData = buildingsWithCoords;
-            
+
             // Update month labels count in controls panel
             updateMonthLabelCounts();
 
@@ -39315,9 +39336,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             });
             additionalLocationMarkers = [];
 
-            // Add markers for additional locations (custom locations)
-            const additionalLocations = getAdditionalLocations();
-            additionalLocations.forEach(location => {
+            // Keep marker indexes aligned with the saved locations, including skipped jobs.
+            additionalLocations.forEach((location, index) => {
+                if (mapJobRetiredBeforeView(location)) return;
                 // Process devices if available (same logic as buildings)
                 let deviceCount = 0;
                 let complete = 0;
@@ -39862,7 +39883,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     additionalMarker._openDeviceReport = () => showAdditionalLocationDeviceReport(location.latitude, location.longitude);
                 }
                 attachMapMarkerPopupClickHandler(additionalMarker);
-                additionalLocationMarkers.push(additionalMarker);
+                additionalLocationMarkers[index] = additionalMarker;
                 if (!shouldHideCompletedAdditionalLocation(location)) {
                     bounds.extend([location.latitude, location.longitude]);
                 }
@@ -40156,6 +40177,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const deviceIndex = buildMapAliasDeviceBinIndex(groups);
                 getMapAddressAliases().forEach(alias => {
                     const resolved = resolveMapAddressAliasDevices(alias.devices, deviceIndex, groups);
+                    resolved.buildings = resolved.buildings.filter(item => !mapJobRetiredBeforeView(groups[item.bin], item.bin));
                     if (!resolved.buildings.length) return;
                     const key = `alias:${alias.id}`;
                     if (seen.has(key)) return;
@@ -40173,6 +40195,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             }
 
             getAdditionalLocations().forEach((location, index) => {
+                if (mapJobRetiredBeforeView(location)) return;
                 const label = location.customName || location.label || location.address || '';
                 if (!label) return;
                 const key = `additional:${location.latitude}:${location.longitude}:${index}`;
