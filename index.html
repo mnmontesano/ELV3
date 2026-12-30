@@ -4882,6 +4882,7 @@
             const records = [];
             const view = { completed: typeof getMapCompleted === 'function' ? getMapCompleted() : {} };
             const futureYear = typeof isMapFutureYearView === 'function' && isMapFutureYearView();
+            const year = getMapDisplayedCalendarYear();
             bins.forEach(bin => {
                 const key = String(bin || '').trim();
                 if (!key || seen.has(key)) return;
@@ -4891,8 +4892,12 @@
                     : null;
                 const hasCategorySchedule = filterMapScheduleDatesForMapYear(getTestDatesForBin(key, 'category')).length > 0;
                 const hasPviSchedule = filterMapScheduleDatesForMapYear(getTestDatesForBin(key, 'pvi')).length > 0;
-                const categoryCompleted = !futureYear && mapViewHasCompletedTest(view, key, building, 'Category');
-                const pviCompleted = !futureYear && mapViewHasCompletedTest(view, key, building, 'PVI');
+                // A DOB refresh can clear the appointment without creating a manual completion.
+                // Use the same device requirements as MAP, including exemptions and bypasses.
+                const facts = !futureYear && getMapBuildingCompletionFacts(groups[key] || getMapGroupForBin(key) || building, year, key);
+                const saved = !futureYear && mapViewGetCompletionType(view, key, building);
+                const categoryCompleted = !futureYear && (facts.categoryComplete || saved === 'Category' || saved === 'Full');
+                const pviCompleted = !futureYear && (facts.pviComplete || saved === 'PVI' || saved === 'Full');
                 const groupAddress = groups[key] && groups[key].address;
                 const address = groupAddress || (building && building.address) || _addressOrBin(key);
                 records.push({
@@ -4933,7 +4938,7 @@
             const missingLabel = missingFilter === 'category' ? 'CAT' : (missingFilter === 'pvi' ? 'PVI' : 'CAT or PVI');
             if (noteEl) {
                 noteEl.textContent = loaded
-                    ? `Jobs missing a ${missingLabel} scheduled date for ${year}. A test already completed this year is left off. Click an address to view it on the map.`
+                    ? `Jobs missing a ${missingLabel} scheduled date for ${year}. Completed tests, including those reported by DOB, do not need a scheduled date. Click an address to view it on the map.`
                     : 'Load a map to see jobs that have not been scheduled.';
             }
             if (!loaded) {
@@ -31679,6 +31684,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
         }
 
         function updateTestDatesPanel() {
+            // Refresh independently of date filters and the empty-schedule return below.
+            if (typeof renderMapUnscheduledJobs === 'function') renderMapUnscheduledJobs();
             window.dispatchEvent(new Event('vt-schedule-change'));
             const countEl = document.getElementById('mapTestDatesCount');
             const listEl = document.getElementById('testDatesPanelList');
@@ -31875,7 +31882,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 filterMcpBinRowList('testDatesPanelList', tds.value);
             }
             if (typeof refreshMcpDetailBackTitle === 'function') refreshMcpDetailBackTitle();
-            if (typeof renderMapUnscheduledJobs === 'function') renderMapUnscheduledJobs();
+
         }
 
         function updateMapDeadlinesPanel() {
