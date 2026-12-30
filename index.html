@@ -11635,7 +11635,45 @@ function readInspectionYears(source, exportedAt) {
 }
 
 function mapBypassApplies(entry, year) {
-    return !!entry?.bypassed && (!entry.annualYear || Number(entry.annualYear)===Number(year));
+    return !!entry?.bypassed && (!entry.annualYear || Number(entry.annualYear) === Number(year)
+        || Object.hasOwn(entry.otherYears || {}, year));
+}
+
+// Keep the original single-year format when possible. Each extra year owns its note.
+function mapBypassForYear(entry, year) {
+    if (!mapBypassApplies(entry, year)) return null;
+    if (!entry.annualYear || entry.annualYear === year) return entry;
+    const record = entry.otherYears[year];
+    return {...entry, annualYear:year, note:record.note, timestamp:record.timestamp};
+}
+
+function mapAnnualBypassRecords(entry) {
+    if (!entry?.annualYear) return {};
+    return {...entry.otherYears, [entry.annualYear]:{note:entry.note || '', timestamp:entry.timestamp}};
+}
+
+function mapPackAnnualBypasses(entry, records) {
+    const years = Object.keys(records).map(Number).sort((a,b)=>a-b);
+    if (!years.length) return null;
+    const annualYear = years[0];
+    const result = {...entry, annualYear, ...records[annualYear]};
+    delete result.otherYears;
+    if (years.length > 1) {
+        result.otherYears = {...records};
+        delete result.otherYears[annualYear];
+    }
+    return result;
+}
+
+function expireMapAnnualBypasses(store, current) {
+    for (const [key,entry] of Object.entries(store)) {
+        if (!entry.annualYear || entry.annualYear >= current) continue;
+        const records = mapAnnualBypassRecords(entry);
+        for (const year of Object.keys(records)) if (Number(year) < current) delete records[year];
+        const next = mapPackAnnualBypasses(entry, records);
+        if (next) store[key] = next;
+        else delete store[key];
+    }
 }
 
 function partitionInspectionYear(view, current) {
@@ -11705,7 +11743,7 @@ function partitionInspectionYear(view, current) {
     view.testDates = active;
     for (const kind of ['cat1','cat5','pvi']) {
         const store = view[kind+'Bypasses'] || {};
-        for (const [key,item] of Object.entries(store)) if (item.annualYear && item.annualYear<current) delete store[key];
+        expireMapAnnualBypasses(store, current);
     }
     return rolling;
 }
@@ -12350,7 +12388,7 @@ let inspectionFileId = null;
 
         function isAdditionalLocationCompleted(location) {
             const key = getAdditionalLocationCompletionKey(location);
-            return !!(key && getMapCompleted()[key]);
+            return !!(key && mapBuildingCountsCompletedOnDisplayedMap(key));
         }
 
         function shouldHideCompletedAdditionalLocation(location) {
@@ -14644,10 +14682,12 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
                 cat5: normalizeDobDateValue(savedDevice.cat5_latest_report_filed),
                 pvi: normalizeDobDateValue(savedDevice.periodic_latest_inspection)
             };
+            // Omitted DOB fields retain their saved value, as in the merge below.
+            const merged = { ...savedDevice, ...freshDevice };
             const nextDates = {
-                cat1: normalizeDobDateValue(freshDevice.cat1_latest_report_filed),
-                cat5: normalizeDobDateValue(freshDevice.cat5_latest_report_filed),
-                pvi: normalizeDobDateValue(freshDevice.periodic_latest_inspection)
+                cat1: normalizeDobDateValue(merged.cat1_latest_report_filed),
+                cat5: normalizeDobDateValue(merged.cat5_latest_report_filed),
+                pvi: normalizeDobDateValue(merged.periodic_latest_inspection)
             };
             const changes = [];
             [
@@ -18448,7 +18488,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const binGroups = (view.lastBulkSearchResults && view.lastBulkSearchResults.binGroups) || {};
             Object.keys(binGroups).forEach(bin => {
                 const group = binGroups[bin];
-                const completedEntry = view.completed && view.completed[bin];
+                if (mapJobRetiredBeforeView(group, bin)) return;
+                const completedEntry = mapViewIsCompleted(view, bin) && view.completed?.[bin];
                 const keepCompletedVisible = !!(completedEntry && (
                     mapCompletedTestsKeepVisible(bin, group && group.devices, completedEntry)
                     || mapBinStillNeedsCat5InCurrentView(bin)
@@ -18580,37 +18621,40 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const normalizedType = normalizeMapCompletedTestType(testType);
             if (!normalizedType) return false;
 
-            const group = getMapGroupForBin(key);
+            const group = view?.lastBulkSearchResults?.binGroups?.[key] || getMapGroupForBin(key);
             const facts = getMapBuildingCompletionFacts(group, targetYear, key);
             if (normalizedType === 'PVI' && facts.pviRequiredCount > 0 && facts.pviComplete) return true;
             if (normalizedType === 'Category' && facts.categoryRequiredCount > 0 && facts.categoryComplete) return true;
 
-            return mapSavedEntryCoversTestForYear(mapViewGetCompletedEntry(view, key, building), normalizedType, targetYear);
+            const entry = mapViewGetCompletedEntry(view, key, building);
+            return getMapSavedTestCompletionForYear(key, normalizedType, targetYear, entry).isComplete;
         }
 
         // Partial = only one of PVI / Category has a dated completion (still missing the other).
         function mapViewIsPartiallyCompleted(view, bin, building) {
             if (mapViewIsFullyCompleted(view, bin, building)) return false;
-            const year = mapToday().getFullYear();
+            const year = getMapDisplayedCalendarYear();
             const hasPvi = mapBuildingHasDatedTestCompletion(view, bin, 'PVI', building, year);
             const hasCategory = mapBuildingHasDatedTestCompletion(view, bin, 'Category', building, year);
             if (hasPvi || hasCategory) return true;
+            if (isMapFutureYearView()) return false;
             const type = mapViewGetCompletionType(view, bin, building);
             return type === 'PVI' || type === 'Category' || type === 'Legacy';
         }
 
         // Full = both PVI and Category have dated completions (manual date and/or DOB date).
         function mapViewIsFullyCompleted(view, bin, building) {
-            const year = mapToday().getFullYear();
+            const year = getMapDisplayedCalendarYear();
             return mapBuildingHasDatedTestCompletion(view, bin, 'PVI', building, year)
                 && mapBuildingHasDatedTestCompletion(view, bin, 'Category', building, year);
         }
 
         function mapViewHasCompletedTest(view, bin, building, testType) {
-            const year = mapToday().getFullYear();
+            const year = getMapDisplayedCalendarYear();
             const normalizedType = normalizeMapCompletedTestType(testType);
             if (normalizedType !== 'PVI' && normalizedType !== 'Category') return false;
             if (mapBuildingHasDatedTestCompletion(view, bin, normalizedType, building, year)) return true;
+            if (isMapFutureYearView()) return false;
             const type = mapViewGetCompletionType(view, bin, building);
             return type === normalizedType || type === 'Full';
         }
@@ -18716,7 +18760,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             }
             if (filterValue === 'favorites') return new Set(Object.keys(view.favorites || {}).map(String));
             if (filterValue === 'hidden') return new Set(Object.keys(view.hidden || {}).map(String));
-            if (filterValue === 'completed') return new Set(Object.keys(view.completed || {}).map(String));
+            if (filterValue === 'completed') return new Set(Object.keys(view.completed || {}).filter(bin => mapViewIsCompleted(view, bin)));
             if (filterValue === 'partially-completed') {
                 return new Set(allBins.filter(bin => mapViewIsPartiallyCompleted(view, bin)));
             }
@@ -18741,7 +18785,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             // Legacy saved filter: hide completed markers, except ones past 14 days that still owe an unbypassed test.
             if (filterValue === 'hide-completed') {
                 return new Set(allBins.filter(bin => {
-                    if (!(view.completed && view.completed[bin])) return true;
+                    if (!mapViewIsCompleted(view, bin)) return true;
                     const group = binGroups[bin];
                     const completedEntry = view.completed[bin];
                     return mapCompletedTestsKeepVisible(bin, group && group.devices, completedEntry)
@@ -19660,7 +19704,17 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory,
                 }
 
                 const bin = keyMatch[1];
-if (entry.annualYear != null && (!Number.isInteger(entry.annualYear) || entry.annualYear<1900 || entry.annualYear>9999)) throw Error('Invalid bypass year.');
+                if (entry.annualYear != null && (!Number.isInteger(entry.annualYear) || entry.annualYear<1900 || entry.annualYear>9999)) throw Error('Invalid bypass year.');
+                if (entry.otherYears !== undefined) {
+                    if (!entry.annualYear || !entry.otherYears || typeof entry.otherYears !== 'object' || Array.isArray(entry.otherYears))
+                        throw Error('Invalid annual bypass records.');
+                    for (const [year,record] of Object.entries(entry.otherYears)) {
+                        if (!/^\d{4}$/.test(year) || Number(year) <= entry.annualYear || typeof record?.note !== 'string'
+                            || !Number.isFinite(record.timestamp) || record.timestamp < 0
+                            || Object.keys(record).some(k => k !== 'note' && k !== 'timestamp'))
+                            throw Error('Invalid annual bypass record.');
+                    }
+                }
                 const deviceNumber = keyMatch[2].toUpperCase();
                 if ((entry.bin !== undefined && String(entry.bin) !== bin) ||
                     (entry.deviceNumber !== undefined && String(entry.deviceNumber).trim().toUpperCase() !== deviceNumber) ||
@@ -23460,6 +23514,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function updateMapCompletionStatus(bin, value) {
+            if (blockFutureMapCompletionEdit()) return;
             const shouldBeCompleted = String(value || '') === 'Completed';
             const completed = getMapCompleted();
             if (!shouldBeCompleted) {
@@ -23533,6 +23588,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function updateMapCompletedTestType(bin, value) {
+            if (blockFutureMapCompletionEdit()) return;
             const completed = getMapCompleted();
             if (!completed[bin]) return;
             const completionType = normalizeMapCompletedTestType(value);
@@ -23635,6 +23691,7 @@ if (rolled) announceInspectionRollover(view,previous);
         }
 
         function showMapCompletedDetailsPicker(bin, options) {
+            if (blockFutureMapCompletionEdit()) return;
             const opts = options || {};
             const bulkBins = Array.isArray(opts.bulkBins) ? opts.bulkBins.map(value => String(value || '').trim()).filter(Boolean) : [];
             const isBulk = bulkBins.length > 1;
@@ -26017,7 +26074,7 @@ mapNotes = {...mapNotes,...mapNotesByYear[current]};
         function setMapTestBypasses(kind, bypasses) {
             const incoming = normalizeImportedTestBypasses(bypasses || {}, getMapTestBypassConfig(kind).label);
             const merged = mergeMapTestBypassStores(kind, readPersistentMapTestBypasses(kind), incoming);
-for (const [key,item] of Object.entries(merged)) if (item.annualYear && Number(item.annualYear)<mapToday().getFullYear()) delete merged[key];
+            expireMapAnnualBypasses(merged, mapToday().getFullYear());
             writePersistentMapTestBypasses(kind, merged);
 
             const currentKeys = getCurrentMapTestBypassKeys();
@@ -26135,7 +26192,7 @@ for (const [key,item] of Object.entries(merged)) if (item.annualYear && Number(i
             }
             if (!bin || !num) return false;
             const entry = getMapDeviceTestBypass(kind, bin, num);
-return mapBypassApplies(entry,mapToday().getFullYear());
+            return mapBypassApplies(entry, getMapDisplayedCalendarYear());
         }
 
         function isMapDeviceCat5Bypassed(binOrDevice, deviceNumber, binHint) {
@@ -26151,7 +26208,7 @@ return mapBypassApplies(entry,mapToday().getFullYear());
         }
 
         function getMapDeviceTestBypassNote(kind, bin, deviceNumber) {
-            const entry = getMapDeviceTestBypass(kind, bin, deviceNumber);
+            const entry = mapBypassForYear(getMapDeviceTestBypass(kind, bin, deviceNumber), getMapDisplayedCalendarYear());
             return entry && entry.note ? String(entry.note) : '';
         }
 
@@ -26171,7 +26228,8 @@ return mapBypassApplies(entry,mapToday().getFullYear());
             const key = getMapTestBypassKey(bin, deviceNumber);
             if (!bin || !deviceNumber || !key) return null;
             const opts = options || {};
-            const existing = getMapDeviceTestBypass(kind, bin, deviceNumber) || {};
+            const saved = getMapDeviceTestBypass(kind, bin, deviceNumber);
+            const existing = mapBypassForYear(saved, opts.annualYear || getMapDisplayedCalendarYear()) || {};
             const note = opts.note !== undefined ? String(opts.note || '').trim() : (existing.note || '');
             const bypassed = opts.bypassed !== undefined ? !!opts.bypassed : (existing.bypassed !== false);
             const store = readMapTestBypassStore(kind);
@@ -26184,12 +26242,16 @@ return mapBypassApplies(entry,mapToday().getFullYear());
             const normalizedDeviceNumber = String(deviceNumber).trim().toUpperCase();
             store[key] = {
                 bypassed,
-annualYear: opts.annualYear === undefined ? existing.annualYear || null : opts.annualYear,
+                annualYear: opts.annualYear === undefined ? existing.annualYear || null : opts.annualYear,
                 note,
                 timestamp: Date.now(),
                 bin: normalizedBin,
                 deviceNumber: normalizedDeviceNumber
             };
+            if (store[key].annualYear && saved?.annualYear) {
+                const records = {...mapAnnualBypassRecords(saved), ...mapAnnualBypassRecords(store[key])};
+                store[key] = mapPackAnnualBypasses(store[key], records);
+            }
             savePersistentMapTestBypass(kind, key, store[key]);
             return store[key];
         }
@@ -26201,10 +26263,24 @@ annualYear: opts.annualYear === undefined ? existing.annualYear || null : opts.a
         function clearMapDeviceTestBypass(kind, bin, deviceNumber) {
             const key = getMapTestBypassKey(bin, deviceNumber);
             const store = readMapTestBypassStore(kind);
-            const existed = !!store[key];
+            const entry = store[key];
+            const year = getMapDisplayedCalendarYear();
+            if (!mapBypassApplies(entry, year)) return false;
+            if (entry.annualYear) {
+                const records = mapAnnualBypassRecords(entry);
+                delete records[year];
+                const next = mapPackAnnualBypasses(entry, records);
+                if (next) {
+                    store[key] = next;
+                    savePersistentMapTestBypass(kind, key, next);
+                    return true;
+                }
+            } else if (isMapFutureYearView() && !confirm('Remove this permanent bypass for all active years?')) {
+                return false;
+            }
             delete store[key];
             removePersistentMapTestBypass(kind, key);
-            return existed;
+            return true;
         }
 
         function clearMapDeviceCat5Bypass(bin, deviceNumber) {
@@ -26257,18 +26333,31 @@ annualYear: opts.annualYear === undefined ? existing.annualYear || null : opts.a
             return getMapTestBypassConfig(kind).noteIdPrefix + String(bin) + '_' + String(deviceNumber).replace(/[^a-zA-Z0-9_-]/g, '_');
         }
 
+        function saveMapReportBypass(kind, bin, num, noteEl, note) {
+            const year = getMapDisplayedCalendarYear();
+            const existing = getMapDeviceTestBypass(kind, bin, num);
+            const scope = document.getElementById(noteEl?.id + '_scope')?.value;
+            const annual = scope === 'annual' || (!scope && isMapFutureYearView());
+            if (annual && existing?.bypassed && !existing.annualYear &&
+                !confirm('Replace the permanent bypass for all years with a bypass for ' + year + ' only?')) return false;
+            if (!annual && (isMapFutureYearView() || existing?.annualYear) &&
+                !confirm('Apply this permanent bypass to all active years and replace any annual bypasses?')) return false;
+            setMapDeviceTestBypass(kind, bin, num, {bypassed:true, note, annualYear:annual ? year : null});
+            return true;
+        }
+
         function toggleMapDeviceTestBypass(kind, bin, deviceNumber) {
             const config = getMapTestBypassConfig(kind);
             const num = String(deviceNumber || '');
             const currentlyBypassed = isMapDeviceTestBypassed(kind, bin, num);
             if (currentlyBypassed) {
-                clearMapDeviceTestBypass(kind, bin, num);
+                if (!clearMapDeviceTestBypass(kind, bin, num)) return;
                 addMapActivity('Cleared ' + config.label + ' bypass', { type: config.label, bin, details: 'Device ' + num });
                 showMapNotification(config.label + ' bypass cleared for ' + num, '#ff9800');
             } else {
                 const noteEl = document.getElementById(mapTestBypassNoteElementId(kind, bin, num));
                 const note = noteEl ? String(noteEl.value || '').trim() : getMapDeviceTestBypassNote(kind, bin, num);
-                setMapDeviceTestBypass(kind, bin, num, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? mapToday().getFullYear() : null });
+                if (!saveMapReportBypass(kind, bin, num, noteEl, note)) return;
                 addMapActivity('Bypassed ' + config.label + ' requirement', {
                     type: config.label,
                     bin,
@@ -26289,7 +26378,7 @@ showMapNotification(config.label+' bypass saved for '+num,'#4CAF50');
             const noteEl = document.getElementById(mapTestBypassNoteElementId(kind, bin, deviceNumber));
             const note = noteEl ? String(noteEl.value || '').trim() : '';
             const wasBypassed = isMapDeviceTestBypassed(kind, bin, deviceNumber);
-            setMapDeviceTestBypass(kind, bin, deviceNumber, { bypassed: true, note, annualYear: document.getElementById(noteEl?.id+'_scope')?.value==='annual' ? mapToday().getFullYear() : null });
+            if (!saveMapReportBypass(kind, bin, deviceNumber, noteEl, note)) return;
             addMapActivity(wasBypassed ? ('Updated ' + config.label + ' bypass note') : ('Bypassed ' + config.label + ' with note'), {
                 type: config.label,
                 bin,
@@ -26338,7 +26427,7 @@ showMapNotification(config.label+' bypass settings saved','#4CAF50');
                                     <div style="min-width:0;flex:1;font-size:11px;opacity:0.75;line-height:1.35;">
                                         <div style="font-size:13px;font-weight:700;color:${bypassed ? '#4CAF50' : '#ff9800'};margin-bottom:4px;">${bypassed ? '✓ ' + label + ' Bypassed' : label}</div>
                                         ${escapeMapSuggestionHtml(opts.explanation || '')}
-<label style="display:block;margin-top:6px">Duration <select id="${noteId}_scope" onclick="event.stopPropagation()"><option value="permanent">Permanent</option><option value="annual" ${getMapDeviceTestBypass(opts.kind,opts.bin,opts.deviceNumber)?.annualYear ? "selected" : ""}>Annual · ${mapToday().getFullYear()} only</option></select></label>
+<label style="display:block;margin-top:6px">Duration <select id="${noteId}_scope" onclick="event.stopPropagation()"><option value="permanent">Permanent</option><option value="annual" ${(getMapDeviceTestBypass(opts.kind,opts.bin,opts.deviceNumber)?.annualYear || (isMapFutureYearView() && !bypassed)) ? "selected" : ""}>Annual · ${getMapDisplayedCalendarYear()} only</option></select></label>
                                     </div>
                                     <button type="button"
                                             onclick="event.stopPropagation(); toggleMapDeviceTestBypass('${kindJs}', '${binJs}', '${numJs}')"
@@ -27238,7 +27327,15 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             updateMapCompletionStatus(key, value);
         }
 
+        function blockFutureMapCompletionEdit() {
+            if (!isMapFutureYearView()) return false;
+            showMapNotification('The ' + getMapDisplayedCalendarYear() + ' MAP is for planning. Return to the ' +
+                mapToday().getFullYear() + ' MAP to change completed inspections.', '#b45309', 6000);
+            return true;
+        }
+
         function toggleMapCompleted(bin) {
+            if (blockFutureMapCompletionEdit()) return;
             const completed = getMapCompleted();
             if (completed[bin]) {
                 const oldData = completed[bin];
@@ -27281,6 +27378,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function applyMapSelectBulkCompleted(selected, payload) {
+            if (blockFutureMapCompletionEdit()) return;
             const buildings = Array.isArray(selected) ? selected : [];
             const testType = payload && payload.testType;
             const completedDates = payload && payload.completedDates;
@@ -27357,6 +27455,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function openMapSelectCompletedMenu() {
+            if (blockFutureMapCompletionEdit()) return;
             if (!mapSelectMode) toggleMapSelectMode(true);
             pruneMapBuildingSelection();
             const selected = getMapSelectedBuildingSummaries();
@@ -27405,6 +27504,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function changeMapCompletedDate(bin) {
+            if (blockFutureMapCompletionEdit()) return;
             const completed = getMapCompleted();
             if (!completed[bin]) return;
             const data = completed[bin];
@@ -27438,6 +27538,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function clearAllCompleted() {
+            if (blockFutureMapCompletionEdit()) return;
             if (confirm('Are you sure you want to clear all completed marks?')) {
                 const count = Object.keys(getMapCompleted() || {}).length;
                 setMapCompleted({});
@@ -35249,8 +35350,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const byBin = {};
 
             Object.keys(bypasses).forEach(key => {
-                const entry = bypasses[key];
-                if (!mapBypassApplies(entry,getMapDisplayedCalendarYear())) return;
+                const entry = mapBypassForYear(bypasses[key], getMapDisplayedCalendarYear());
+                if (!entry) return;
                 let bin = entry.bin ? String(entry.bin) : '';
                 let deviceNumber = entry.deviceNumber ? String(entry.deviceNumber) : '';
                 if ((!bin || !deviceNumber) && key.indexOf('::') !== -1) {
@@ -38639,7 +38740,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     mapCompletedTestsKeepVisible(bin, group && group.devices, completedEntry)
                     || mapBinStillNeedsCat5InCurrentView(bin)
                 ));
-                if (hideCompleted && completed[bin] && !completedStaysVisible) {
+                if (hideCompleted && mapBuildingCountsCompletedOnDisplayedMap(bin) && !completedStaysVisible) {
                     if (!countedHiddenForBin) hiddenCount++;
                     countedHiddenForBin = true;
                 }
@@ -39020,7 +39121,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             ${renderMapAddressCodeRowHtml(building.bin)}
                             <div style="display: flex; gap: 6px; justify-content: space-between;">
                                 <button onclick="toggleMapCompleted('${building.bin}')" 
-                                        title="${isCompleted ? 'Unmark as completed' : 'Mark as completed'}"
+                                        title="${isMapFutureYearView() ? 'Return to the active MAP to edit completions' : isCompleted ? 'Unmark as completed' : 'Mark as completed'}"
                                         style="background: ${isCompleted ? completionColor : 'rgba(39,174,96,0.1)'};
                                                color: ${isCompleted ? 'white' : '#27ae60'}; 
                                                border: 1px solid ${isCompleted ? completionColor : '#27ae60'};
@@ -39134,7 +39235,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         <div style="margin-bottom: 10px; padding: 8px; background: rgba(39,174,96,0.08); border-radius: 6px; border: 1px solid rgba(39,174,96,0.28);">
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 <span style="font-size: 12px; color: #27ae60; font-weight: 600;">Status:</span>
-                                <select onchange="updateMapCompletionStatus('${building.bin}', this.value)"
+                                <select ${isMapFutureYearView() ? 'disabled title="Completion status is read-only while planning ahead"' : ''} onchange="updateMapCompletionStatus('${building.bin}', this.value)"
                                         style="flex: 1; padding: 4px 8px; border-radius: 4px; border: 1px solid ${isCompleted ? '#27ae60' : 'var(--input-border)'}; background: var(--input-bg); color: var(--text-color); font-size: 11px; cursor: pointer;">
                                     ${renderMapCompletionStatusOptions(isCompleted)}
                                 </select>
@@ -39475,7 +39576,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const isTransportation = !!location.isTransportation;
                 const completionKey = getAdditionalLocationCompletionKey(location);
                 const completedEntry = (completionKey && completed[completionKey]) || {};
-                const isLocationCompleted = !!completionKey && !!completed[completionKey];
+                const isLocationCompleted = isAdditionalLocationCompleted(location);
                 const locationCompletionType = normalizeMapCompletedTestType(completedEntry.completionType || completedEntry.testType);
                 const locationCompletionColor = getMapCompletionColor(locationCompletionType);
                 const locationCompletedTestLabel = getMapCompletedTestLabel(locationCompletionType);
@@ -39647,7 +39748,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             ${renderMapAddressCodeRowHtml(addressCodeKey)}
                             <div style="display: flex; gap: 6px; justify-content: space-between; flex-wrap: wrap;">
                                 ${omitLocationCompletionControls ? '' : `<button onclick="toggleAdditionalLocationCompleted(${location.latitude}, ${location.longitude})"
-                                        title="${isLocationCompleted ? 'Unmark as completed' : 'Mark as completed'}"
+                                        title="${isMapFutureYearView() ? 'Return to the active MAP to edit completions' : isLocationCompleted ? 'Unmark as completed' : 'Mark as completed'}"
                                         style="background: ${isLocationCompleted ? locationCompletionColor : 'rgba(39,174,96,0.1)'};
                                                color: ${isLocationCompleted ? 'white' : '#27ae60'};
                                                border: 1px solid ${isLocationCompleted ? locationCompletionColor : '#27ae60'};
@@ -39699,7 +39800,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         <div style="margin-bottom: 10px; padding: 8px; background: rgba(39,174,96,0.08); border-radius: 6px; border: 1px solid rgba(39,174,96,0.28);">
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 <span style="font-size: 12px; color: #27ae60; font-weight: 600;">Status:</span>
-                                <select onchange="updateAdditionalLocationCompletionStatus(${location.latitude}, ${location.longitude}, this.value)"
+                                <select ${isMapFutureYearView() ? 'disabled title="Completion status is read-only while planning ahead"' : ''} onchange="updateAdditionalLocationCompletionStatus(${location.latitude}, ${location.longitude}, this.value)"
                                         style="flex: 1; padding: 4px 8px; border-radius: 4px; border: 1px solid ${isLocationCompleted ? '#27ae60' : 'var(--input-border)'}; background: var(--input-bg); color: var(--text-color); font-size: 11px; cursor: pointer;">
                                     ${renderMapCompletionStatusOptions(isLocationCompleted)}
                                 </select>
@@ -40319,6 +40420,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const additionalMatches = additionalLocations
                 .map((location, index) => ({ location, index }))
                 .filter(({ location }) => {
+                    if (mapJobRetiredBeforeView(location)) return false;
                     const addressMatch = (location.label || '').toUpperCase().includes(searchTerm);
                     const binMatch = location.bin && location.bin.toString().includes(searchTerm);
                     const deviceNumberMatch = location.deviceNumber && location.deviceNumber.toUpperCase().includes(searchTerm);
@@ -40418,11 +40520,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 if (match.isAdditional && additionalLocationMarkers[match.additionalIndex]) {
                     marker = additionalLocationMarkers[match.additionalIndex];
                 } else if (!match.isAdditional && point) {
-                    marker = mapMarkers.find(m => {
-                        const latLng = m.getLatLng();
-                        return Math.abs(latLng.lat - point[0]) < 0.0001 &&
-                               Math.abs(latLng.lng - point[1]) < 0.0001;
-                    });
+                    marker = mapMarkers.find(m => m._mapPopupRestoreKey === 'building:' + String(match.bin));
                 }
 
                 if (marker && buildingMap && shouldFitMap && point) {

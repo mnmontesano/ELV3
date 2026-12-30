@@ -18,8 +18,11 @@ const storage = new Map();
 const activity = [];
 const notifications = [];
 const noteFields = {};
+let displayYear = 2026;
 const context = {
-    mapToday: () => new Date(),
+    mapToday: () => new Date(2026,11,30),
+    getMapDisplayedCalendarYear: () => displayYear,
+    isMapFutureYearView: () => displayYear !== 2026,
     console,
     localStorage: {
         getItem(key) { return storage.has(key) ? storage.get(key) : null; },
@@ -199,3 +202,31 @@ assert.equal(dismantled.requiresCat1, false);
 assert.equal(dismantled.cat1Bypassed, false);
 
 console.log('Device Report CAT 1 and PVI bypasses match the CAT 5 bypass, including notes.');
+
+const id=context.mapTestBypassNoteElementId('pvi','1000001','1P1');
+noteFields[id]={id,value:'original'};
+noteFields[id+'_scope']={value:'annual'};
+const toggle=()=>context.toggleMapDeviceTestBypass('pvi','1000001','1P1');
+const note=()=>context.getMapDevicePviBypassNote('1000001','1P1');
+toggle();
+assert.equal(note(),'original');
+displayYear=2027;
+assert.equal(note(),'');
+assert.equal(context.isMapDevicePviBypassed('1000001','1P1'),false);
+noteFields[id].value='next year';
+toggle();
+assert.equal(note(),'next year');
+const both=JSON.parse(JSON.stringify(context.getMapPviBypasses()));
+const key='1000001::1P1';
+const imported=context.normalizeImportedTestBypasses(both,'PVI');
+context.expireMapAnnualBypasses(imported,2027);
+assert.equal(imported[key].annualYear,2027);
+assert.equal(imported[key].note,'next year');
+context.setMapPviBypasses(both);
+displayYear=2026;
+assert.equal(note(),'original');
+displayYear=2027;
+toggle();
+assert.equal(note(),'');
+displayYear=2026;
+assert.equal(note(),'original');

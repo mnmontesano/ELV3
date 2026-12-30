@@ -57,6 +57,8 @@ assert.match(hiddenCount, /!completedStaysVisible/);
 const storage = new Map();
 const context = {
     mapToday: () => new Date(),
+    getMapDisplayedCalendarYear: () => new Date().getFullYear(),
+    isMapFutureYearView: () => false,
     console,
     localStorage: {
         getItem(key) { return storage.has(key) ? storage.get(key) : null; },
