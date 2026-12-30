@@ -39,10 +39,15 @@ ${sliceBetween('        function normalizeDobCategory(value) {', '        functi
 ${sliceBetween('        function isNotApplicableMapDevice(device) {', '        function getMapDeviceNotApplicableNote(device) {')}
 ${sliceBetween('        function isWorkInProgressDevice(device) {', '        // WIP devices are not part of Ready/Not Ready')}
 ${sliceBetween('        function parseMapInspectionDate(value) {', '        function getMapDeviceTestingReadyDate(device) {')}
-${sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint) {', '        function getMapDeviceReportSortRank(device, year, binHint) {')}
+${sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportSortRank(device, year, binHint) {')}
 ${sliceBetween('        function formatMapTestDateRange(startDate, endDate) {', '        function getMapDobCompletionTimeframe(bin, type, year) {')}
 ${sliceBetween('        function formatMapDobNotCompletedDate(date) {', '        function mapReviewMarkedScope(completionType) {')}
 function findMapBinForDevice(device, binHint) { return binHint || ''; }
+function mapToday(){return new Date(2026,11,30);}
+function getMapDeviceTestBypass(kind,bin,number) {
+    return {bypassed:kind==='pvi' && sourceGroups.some(g=>g.devices?.some(d=>d.device_number===number && d.pviBypassedForTest))};
+}
+${sliceBetween('function mapBypassApplies(', 'function partitionInspectionYear(')}
 function isMapDeviceCat5Bypassed() { return false; }
 function isMapDeviceCat1Bypassed() { return false; }
 function isMapDevicePviBypassed(device) { return !!(device && device.pviBypassedForTest); }

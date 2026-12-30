@@ -191,6 +191,21 @@
     <script>
         let allDevices = [];
         let filteredDevices = [];
+        let resultFilters = null;
+
+        function parseMapInspectionDate(value) {
+            if (!value) return null;
+            if (value instanceof Date) return isNaN(value.getTime()) ? null : new Date(value.getTime());
+            const text = String(value).trim();
+            const isoDate = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/);
+            if (isoDate) {
+                const localDate = new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
+                return localDate.getFullYear() === Number(isoDate[1]) && localDate.getMonth() === Number(isoDate[2]) - 1 &&
+                    localDate.getDate() === Number(isoDate[3]) ? localDate : null;
+            }
+            const parsed = new Date(text);
+            return isNaN(parsed.getTime()) ? null : parsed;
+        }
 
         function escapeHtml(value) {
             return String(value ?? '')
@@ -238,6 +253,7 @@
             fetchBtn.disabled = true;
             allDevices = [];
             filteredDevices = [];
+            resultFilters = null;
             exportBtn.style.display = 'none';
             statusDiv.innerHTML = '<div class="loading">Fetching devices from API...</div>';
             resultsDiv.innerHTML = '';
@@ -279,6 +295,7 @@
                 }
                 allDevices = data;
                 filteredDevices = data;
+                resultFilters = {statusFilter, typeFilter, boroughFilter};
                 
                 if (data.length === 0) {
                     statusDiv.innerHTML = '<div class="error">No devices found matching the selected filters.</div>';
@@ -388,12 +405,12 @@
             
             data.forEach(device => {
                 const address = `${device.house_number || ''} ${device.street_name || ''}`.trim();
-                const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection).toLocaleDateString() : 'N/A';
+                const pviDate = parseMapInspectionDate(device.periodic_latest_inspection)?.toLocaleDateString() || 'N/A';
                 const pviYear = device.periodic_report_year || 'N/A';
                 const cat1Year = device.cat1_report_year || 'N/A';
-                const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const cat5Year = cat5Date && !Number.isNaN(cat5Date.getTime()) ? cat5Date.getFullYear() : 'N/A';
-                const statusDate = device.status_date ? new Date(device.status_date).toLocaleDateString() : 'N/A';
+                const statusDate = parseMapInspectionDate(device.status_date)?.toLocaleDateString() || 'N/A';
                 const deviceStatus = device.device_status || 'N/A';
                 
                 // Color code status (DELETED is treated as REMOVED)
@@ -454,16 +471,13 @@
                 csv += row.join(',') + '\n';
             });
             
-            // Generate filename based on filters
-            const statusFilter = document.getElementById('statusFilter').value;
-            const typeFilter = document.getElementById('typeFilter').value;
-            const boroughFilter = document.getElementById('boroughFilter').value;
-            
+            // The visible controls may have changed since the last successful fetch.
+            const {statusFilter, typeFilter, boroughFilter} = resultFilters;
             let filename = 'devices';
             if (statusFilter !== 'all') filename += `_${statusFilter.toLowerCase()}`;
             if (typeFilter !== 'all') filename += `_${typeFilter.toLowerCase().replace(' ', '_')}`;
             if (boroughFilter !== 'all') filename += `_${boroughFilter.toLowerCase().replace(' ', '_')}`;
-            filename += `_${new Date().toISOString().split('T')[0]}.csv`;
+            filename += `_${new Date().toLocaleDateString('sv-SE')}.csv`;
             
             // Download CSV
             const blob = new Blob([csv], { type: 'text/csv' });

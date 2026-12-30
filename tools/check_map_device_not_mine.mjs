@@ -19,6 +19,8 @@ const tagEnd = html.indexOf('        function getMapNotApplicableTagHue(', tagSt
 assert.ok(tagStart >= 0 && tagEnd > tagStart, 'N/A tag helpers must stay together above getMapNotApplicableTagHue');
 
 const source = [
+    'parseMapInspectionDate',
+    'formatLocalDateInputValue',
     'normalizeDobDateValue',
     'isNotApplicableMapDevice',
     'getMapDeviceNotApplicableNote',

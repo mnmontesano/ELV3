@@ -3220,9 +3220,9 @@
             const currentYear = mapToday().getFullYear();
 
             // Get all test dates
-            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
 
             // Check device type for test requirements
             const isDumbwaiter = isDumbwaiterDevice(device);
@@ -4882,7 +4882,6 @@
             const seen = new Set();
             const records = [];
             const view = { completed: typeof getMapCompleted === 'function' ? getMapCompleted() : {} };
-            const futureYear = typeof isMapFutureYearView === 'function' && isMapFutureYearView();
             const year = getMapDisplayedCalendarYear();
             bins.forEach(bin => {
                 const key = String(bin || '').trim();
@@ -4895,10 +4894,10 @@
                 const hasPviSchedule = filterMapScheduleDatesForMapYear(getTestDatesForBin(key, 'pvi')).length > 0;
                 // A DOB refresh can clear the appointment without creating a manual completion.
                 // Use the same device requirements as MAP, including exemptions and bypasses.
-                const facts = !futureYear && getMapBuildingCompletionFacts(groups[key] || getMapGroupForBin(key) || building, year, key);
-                const saved = !futureYear && mapViewGetCompletionType(view, key, building);
-                const categoryCompleted = !futureYear && (facts.categoryComplete || saved === 'Category' || saved === 'Full');
-                const pviCompleted = !futureYear && (facts.pviComplete || saved === 'PVI' || saved === 'Full');
+                const entry = mapViewGetCompletedEntry(view, key, building);
+                const coverage = mapAnnualTestCoverage(key, year, groups[key] || getMapGroupForBin(key) || building, entry);
+                const categoryCompleted = coverage.category;
+                const pviCompleted = coverage.pvi;
                 const groupAddress = groups[key] && groups[key].address;
                 const address = groupAddress || (building && building.address) || _addressOrBin(key);
                 records.push({
@@ -5136,9 +5135,9 @@
                     const cat5ExemptionLabelLookup = getCat5ExemptionLabel(device, deviceInfo?.machine_type);
 
                     // Format dates and calculate most recent inspection
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
 
                     // Find most recent date (exclude CAT 5 for hydraulic/wheelchair lift devices since it's not required)
                     const dates = [cat1Date, cat5NotRequiredLookup ? null : cat5Date, pviDate].filter(date => date !== null);
@@ -5298,7 +5297,7 @@
                                         ${activeViolations.map(v => `
                                             <div style="margin-bottom: 10px; padding: 10px; background: var(--input-bg); border-radius: 5px; border: 1px solid var(--input-border);">
                                                 <strong style="color: var(--header-color);">Violation #:</strong> ${escapeMapSuggestionHtml(v.violation_number || 'N/A')}<br>
-                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${new Date(v.violation_issue_date).toLocaleDateString()}<br>
+                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${formatDobCalendarDate(v.violation_issue_date)}<br>
                                                 <strong style="color: var(--header-color);">Status:</strong> ${escapeMapSuggestionHtml(v.violation_status || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Type:</strong> ${escapeMapSuggestionHtml(v.violation_type || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Remarks:</strong> ${escapeMapSuggestionHtml(v.violation_remarks || 'N/A')}
@@ -5545,7 +5544,7 @@
                     let violationRows = '';
                     d.violations.forEach(v => {
                         const issueDate = v.violation_issue_date || v.violation_date;
-                        const formattedDate = issueDate ? new Date(issueDate).toLocaleDateString() : '—';
+                        const formattedDate = issueDate ? formatDobCalendarDate(issueDate) : '—';
                         const description = String(v.violation_remarks || '—');
                         const truncatedDesc = description.length > 100 ? description.substring(0, 100) + '...' : description;
                         const statusColor = v.violation_status?.toUpperCase() === 'ACTIVE' ? '#ff6b6b' : 'var(--text-color)';
@@ -6265,7 +6264,7 @@
                             const statusColor = status.includes('ACTIVE') || status.includes('OPEN') ? '#ff6b6b' : 
                                                status.includes('CURED') || status.includes('CLOSED') ? '#4CAF50' : 
                                                status.includes('DISMISS') ? '#9e9e9e' : 'var(--text-color)';
-                            const issueDate = v.violation_issue_date && v.violation_issue_date !== 'N/A' ? new Date(v.violation_issue_date).toLocaleDateString() : 'N/A';
+                            const issueDate = v.violation_issue_date && v.violation_issue_date !== 'N/A' ? formatDobCalendarDate(v.violation_issue_date) : 'N/A';
                             const remarks = String(v.violation_remarks || 'No description');
                             const truncatedRemarks = remarks.length > 150 ? remarks.substring(0, 150) + '...' : remarks;
                             return `
@@ -6401,7 +6400,7 @@
                             const statusColor = status.includes('ACTIVE') || status.includes('OPEN') ? '#ff6b6b' : 
                                                status.includes('CURED') || status.includes('CLOSED') ? '#4CAF50' : 
                                                status.includes('DISMISS') ? '#9e9e9e' : 'var(--text-color)';
-                            const issueDate = v.violation_issue_date && v.violation_issue_date !== 'N/A' ? new Date(v.violation_issue_date).toLocaleDateString() : 'N/A';
+                            const issueDate = v.violation_issue_date && v.violation_issue_date !== 'N/A' ? formatDobCalendarDate(v.violation_issue_date) : 'N/A';
                             const remarks = String(v.violation_remarks || 'No description');
                             const truncatedRemarks = remarks.length > 120 ? remarks.substring(0, 120) + '...' : remarks;
                             return `
@@ -6619,9 +6618,9 @@
                     isPermitList: true,
                     renderItem: (p, index) => {
                         const groupId = `permitsGroup_${Date.now()}_${index}`;
-                        const filingDateStr = p.issuance_date ? new Date(p.issuance_date).toLocaleDateString() : 'N/A';
-                        const glExpirationStr = p.general_liability_expiration_date ? new Date(p.general_liability_expiration_date).toLocaleDateString() : 'N/A';
-                        const workersCompExpirationStr = p.workers_compensation_expiration_date ? new Date(p.workers_compensation_expiration_date).toLocaleDateString() : 'N/A';
+                        const filingDateStr = p.issuance_date ? formatDobCalendarDate(p.issuance_date) : 'N/A';
+                        const glExpirationStr = p.general_liability_expiration_date ? formatDobCalendarDate(p.general_liability_expiration_date) : 'N/A';
+                        const workersCompExpirationStr = p.workers_compensation_expiration_date ? formatDobCalendarDate(p.workers_compensation_expiration_date) : 'N/A';
                         const statusColor = (p.filing_status || '').toUpperCase().includes('APPROVED') ? '#4CAF50' : 
                                            (p.filing_status || '').toUpperCase().includes('PENDING') ? '#ff9800' : 
                                            (p.filing_status || '').toUpperCase().includes('DISAPPROVED') ? '#ff6b6b' : 'var(--text-color)';
@@ -7308,9 +7307,9 @@
                     const cat5NotRequired = Boolean(cat5ExemptionLabel);
                     
                     // Get inspection dates directly from the device data
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                     
                     // Find most recent date
                     const dates = [cat1Date, cat5NotRequired ? null : cat5Date, pviDate].filter(date => date !== null);
@@ -7344,7 +7343,7 @@
                         const permitResult = await fetchPermitInfo(deviceNumber);
                         const recentPermits = permitResult.success && Array.isArray(permitResult.permits)
                             ? permitResult.permits.filter(permit => permit.issuance_date)
-                                .sort((a, b) => new Date(b.issuance_date) - new Date(a.issuance_date))
+                                .sort((a, b) => parseMapInspectionDate(b.issuance_date) - parseMapInspectionDate(a.issuance_date))
                                 .slice(0, 5)
                             : [];
                         if (recentPermits.length > 0) {
@@ -7355,7 +7354,7 @@
                                         <div style="margin-bottom: 12px; padding: 8px; background: var(--input-bg); border-radius: 4px; border: 1px solid var(--input-border);">
                                             <div><strong style="color: var(--header-color);">Job/Filing #:</strong> ${escapeMapSuggestionHtml(permit.job_filing_number || permit.permit_number || 'N/A')}</div>
                                             <div><strong style="color: var(--header-color);">Applicant:</strong> ${escapeMapSuggestionHtml(permit.permittee_s_name || 'N/A')}</div>
-                                            <div><strong style="color: var(--header-color);">Filing Date:</strong> ${permit.issuance_date ? new Date(permit.issuance_date).toLocaleDateString() : 'N/A'}</div>
+                                            <div><strong style="color: var(--header-color);">Filing Date:</strong> ${permit.issuance_date ? formatDobCalendarDate(permit.issuance_date) : 'N/A'}</div>
                                             <div><strong style="color: var(--header-color);">Device Type:</strong> ${escapeMapSuggestionHtml(permit.work_type || 'N/A')}</div>
                                             <div><strong style="color: var(--header-color);">Filing Status:</strong> ${escapeMapSuggestionHtml(permit.filing_status || 'N/A')}</div>
                                         </div>
@@ -7607,9 +7606,9 @@
                             return;
                         }
                         
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                         
                         // Find most recent date
                         const dates = [cat1Date, cat5Date, pviDate].filter(date => date !== null);
@@ -7678,9 +7677,9 @@
                             return false;
                         }
                         
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                         
                         // Find most recent date
                         const dates = [cat1Date, cat5Date, pviDate].filter(date => date !== null);
@@ -7792,9 +7791,9 @@
                     activeDevicesData.filter(device => 
                         !device.device_status || device.device_status.toUpperCase() !== 'DISMANTLED'
                     ).forEach(device => {
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         
                         // Check if periodic inspection was done this year
                         const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
@@ -7882,7 +7881,7 @@
                     
                     // Count dismantled devices - they only need PVI to be considered completed
                     dismantledDevicesData.forEach(device => {
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                         const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
                         
                         // Dismantled devices only need PVI to be considered completed
@@ -8370,9 +8369,9 @@
                                 const hasPermits = permitData.success && permitData.permits && permitData.permits.length > 0;
 
                                 // Calculate dates for red styling check
-                                const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                                const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                                const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                                const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                                const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                                const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                                 
                                 // Check if all dates are the same (CAT 1, CAT 5, and PVI)
                                 const allDatesAreSame = cat1Date && cat5Date && pviDate &&
@@ -8540,9 +8539,9 @@
             const currentYear = mapToday().getFullYear();
             const today = mapToday();
             
-            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
             
             // Check if all dates are the same (acceptance test indicator)
             const allDatesAreSame = cat1Date && cat5Date && pviDate &&
@@ -8684,9 +8683,9 @@
                                 const hasPermits = permitData.success && permitData.permits && permitData.permits.length > 0;
 
                                 // Calculate most recent inspection date
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                                 
                                 // Check if all dates are the same (CAT 1, CAT 5, and PVI) - acceptance test indicator
                                 const allDatesAreSame = cat1Date && cat5Date && pviDate &&
@@ -9143,7 +9142,7 @@
                                                     ` : ''}
                                                     ${cat5Date ? `
                                                         <div style="margin-bottom: 8px; color: var(--text-color);">
-                                                            Next CAT 5 test required: ${new Date(cat5Date.getTime() + (5 * 365 * 24 * 60 * 60 * 1000)).toLocaleDateString('en-US', { 
+                                                            Next CAT 5 test required: ${addMapCalendarMonths(cat5Date, 60).toLocaleDateString('en-US', { 
                                                                 year: 'numeric',
                                                                 month: 'long'
                                                             })}
@@ -9326,7 +9325,7 @@
                     `;
                     
                     activeViolations.forEach(v => {
-                        const issueDate = v.violation_issue_date ? new Date(v.violation_issue_date).toLocaleDateString() : 'Unknown';
+                        const issueDate = v.violation_issue_date ? formatDobCalendarDate(v.violation_issue_date) : 'Unknown';
                         violationsHtml += `
                             <div style="margin-bottom: 8px; padding: 8px; background: var(--input-bg); 
                                  border-radius: 4px; border: 1px solid var(--input-border); box-shadow: 0 1px 2px var(--card-shadow);">
@@ -9407,9 +9406,9 @@
                     const cat5NotRequired = Boolean(cat5ExemptionLabel);
                     
                     // Calculate inspection dates
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                     
                     // Determine device type before date calculations (needed for hydraulic exclusion)
                     const isDumwaiter = isDumbwaiterDevice(device);
@@ -9527,7 +9526,7 @@
                     const violationNumbers = activeViolations.map(v => v.violation_number || 'N/A').join('; ');
                     const violationIssueDates = activeViolations.map(v => {
                         const date = v.violation_issue_date || v.violation_date;
-                        return date ? new Date(date).toLocaleDateString() : 'N/A';
+                        return date ? formatDobCalendarDate(date) : 'N/A';
                     }).join('; ');
                     const violationStatuses = activeViolations.map(v => v.violation_status || 'N/A').join('; ');
                     const violationTypes = activeViolations.map(v => v.violation_type || 'N/A').join('; ');
@@ -9593,7 +9592,7 @@
                 const link = document.createElement('a');
                 const url = URL.createObjectURL(blob);
                 link.setAttribute('href', url);
-                link.setAttribute('download', `bin_${binNumber}_complete_export_${mapToday().toISOString().split('T')[0]}.csv`);
+                link.setAttribute('download', `bin_${binNumber}_complete_export_${formatLocalDateInputValue(mapToday())}.csv`);
                 link.style.visibility = 'hidden';
                 document.body.appendChild(link);
                 link.click();
@@ -10211,9 +10210,9 @@
                     deviceCount: countMapJobDevices(group.devices),
                     violationCount: group.devices.reduce((sum, d) => sum + (d.violations ? d.violations.length : 0), 0),
                     devices: group.devices.map(d => {
-                        const pviDate = d.periodic_latest_inspection ? new Date(d.periodic_latest_inspection) : null;
-                        const cat1Date = d.cat1_latest_report_filed ? new Date(d.cat1_latest_report_filed) : null;
-                        const cat5Date = d.cat5_latest_report_filed ? new Date(d.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(d.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(d.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(d.cat5_latest_report_filed);
                         
                         const deviceType = (d.device_type || '').toUpperCase();
                         const machineTypeUpper = (d.machine_type || '').toUpperCase();
@@ -10339,9 +10338,9 @@
                 
                 // Helper function to calculate device info for lists
                 const calculateDeviceInfo = (d) => {
-                    const pviDate = d.periodic_latest_inspection ? new Date(d.periodic_latest_inspection) : null;
-                    const cat1Date = d.cat1_latest_report_filed ? new Date(d.cat1_latest_report_filed) : null;
-                    const cat5Date = d.cat5_latest_report_filed ? new Date(d.cat5_latest_report_filed) : null;
+                    const pviDate = parseMapInspectionDate(d.periodic_latest_inspection);
+                    const cat1Date = parseMapInspectionDate(d.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(d.cat5_latest_report_filed);
                     
                     const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
                     const hasCat1ThisYear = cat1Date && cat1Date.getFullYear() === currentYear;
@@ -10543,9 +10542,9 @@
                 Object.values(binGroups).forEach(group => {
                     group.devices.forEach(device => {
                         totalDevicesFound++;
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         
                         const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
                         const hasCat1ThisYear = cat1Date && cat1Date.getFullYear() === currentYear;
@@ -10820,9 +10819,9 @@
                         // Untested WIP devices stay out of Ready/Not Ready until first tested.
                         if (isUntestedWorkInProgressDevice(device)) return;
                         
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         
                         let mostRecent;
                         if (isDismantled) {
@@ -11087,9 +11086,9 @@
                         
                         let aIsReady = true;
                         if (!aIsRemoved) {
-                            const aPviDate = a.periodic_latest_inspection ? new Date(a.periodic_latest_inspection) : null;
-                            const aCat1Date = a.cat1_latest_report_filed ? new Date(a.cat1_latest_report_filed) : null;
-                            const aCat5Date = a.cat5_latest_report_filed ? new Date(a.cat5_latest_report_filed) : null;
+                            const aPviDate = parseMapInspectionDate(a.periodic_latest_inspection);
+                            const aCat1Date = parseMapInspectionDate(a.cat1_latest_report_filed);
+                            const aCat5Date = parseMapInspectionDate(a.cat5_latest_report_filed);
                             
                             let aMostRecent;
                             if (aIsDismantled) {
@@ -11114,9 +11113,9 @@
                         
                         let bIsReady = true;
                         if (!bIsRemoved) {
-                            const bPviDate = b.periodic_latest_inspection ? new Date(b.periodic_latest_inspection) : null;
-                            const bCat1Date = b.cat1_latest_report_filed ? new Date(b.cat1_latest_report_filed) : null;
-                            const bCat5Date = b.cat5_latest_report_filed ? new Date(b.cat5_latest_report_filed) : null;
+                            const bPviDate = parseMapInspectionDate(b.periodic_latest_inspection);
+                            const bCat1Date = parseMapInspectionDate(b.cat1_latest_report_filed);
+                            const bCat5Date = parseMapInspectionDate(b.cat5_latest_report_filed);
                             
                             let bMostRecent;
                             if (bIsDismantled) {
@@ -11179,9 +11178,9 @@
 
                     sortedDevices.forEach((device, index) => {
                         // Calculate test completion status for this device
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         
                         const pviDisplay = pviDate ? pviDate.toLocaleDateString() : '—';
                         const cat1Display = cat1Date ? cat1Date.toLocaleDateString() : '—';
@@ -11343,7 +11342,7 @@
                             
                             device.violations.forEach(v => {
                                 const issueDate = v.violation_issue_date || v.violation_date;
-                                const formattedDate = issueDate ? new Date(issueDate).toLocaleDateString() : '—';
+                                const formattedDate = issueDate ? formatDobCalendarDate(issueDate) : '—';
                                 const description = String(v.violation_remarks || '—');
                                 const truncatedDesc = description.length > 100 ? description.substring(0, 100) + '...' : description;
                                 
@@ -11503,7 +11502,7 @@
                     notFound: notFound
                 };
                 if (renderOpts.isNewSearch) {
-mapInspectionHistory = {}; mapInspectionYear = mapToday().getFullYear(); inspectionFileId = null; currentMapViewFileHandle = null; currentMapViewFileName = null;
+mapInspectionHistory = {}; mapInspectionYear = mapToday().getFullYear(); inspectionFileId = null; currentMapViewFileHandle = null; mapFileVersion = null; currentMapViewFileName = null;
                     resetMapTestBypassesForNewSearch();
                     setMapDobInfoUpdatedAt(null);
                 }
@@ -12500,7 +12499,7 @@ let inspectionFileId = null;
                 if (fileNameSpan && currentMapViewFileName) {
                     fileNameSpan.textContent = `📎 ${currentMapViewFileName}`;
                     fileNameSpan.title = currentMapViewFileHandle
-                        ? `Linked to: ${currentMapViewFileName} (save will overwrite)`
+                        ? `Linked to: ${currentMapViewFileName} (Save checks for changes before overwriting)`
                         : `Loaded from: ${currentMapViewFileName}`;
                     fileNameSpan.style.display = 'inline-block';
                 }
@@ -12981,117 +12980,103 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
             return sanitizeMapViewForExport(view);
         }
 
-        async function downloadMapViewFile() {
+        // Capture the exact content read or written. A file handle alone is not a version.
+        let mapFileVersion = null;
+        let mapSaveInProgress = false;
+        async function mapFileDigest(text) {
+            const bytes = new TextEncoder().encode(text);
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        async function checkMapFileVersion(handle, expected) {
+            const file = await handle.getFile();
+            if (!expected || expected.size !== file.size || expected.modified !== file.lastModified ||
+                expected.digest !== await mapFileDigest(await file.text())) {
+                throw new Error('The MAP file changed on disk. Save a separate copy and compare it with the latest file.');
+            }
+        }
+
+        async function saveMapJson(jsonString, saveAs) {
+            if (mapSaveInProgress) {
+                showMapNotification('A MAP save is already in progress.', '#b45309');
+                return;
+            }
+            mapSaveInProgress = true;
+            const linked = currentMapViewFileHandle;
+            const baseline = mapFileVersion;
+            let writable;
+            try {
+                let handle = saveAs ? null : linked;
+                if (!handle && window.showSaveFilePicker) {
+                    handle = await window.showSaveFilePicker({
+                        suggestedName: (!saveAs && currentMapViewFileName) || `map-view-${formatLocalDateInputValue(new Date())}.json`,
+                        types: [{ description: 'Map View JSON', accept: { 'application/json': ['.json'] } }]
+                    });
+                }
+                if (!handle) {
+                    const url = URL.createObjectURL(new Blob([jsonString], { type: 'application/json' }));
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = (!saveAs && currentMapViewFileName) || `map-view-${formatLocalDateInputValue(new Date())}.json`;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    showMapNotification('MAP copy downloaded', '#6f42c1');
+                    return;
+                }
+                const same = linked && (handle === linked || await handle.isSameEntry(linked));
+                let expected = baseline;
+                if (!same) {
+                    const target = await handle.getFile();
+                    if (target.size && !confirm(`Replace "${target.name}" with this MAP? Choose Cancel to keep it and save under another name.`)) return;
+                    assertUploadSize(target, ELV3_UPLOAD_LIMITS.mapViewBytes, 'MAP destination');
+                    expected = {size:target.size, modified:target.lastModified, digest:await mapFileDigest(await target.text())};
+                }
+                const digest = await mapFileDigest(jsonString);
+                await checkMapFileVersion(handle, expected);
+                writable = await handle.createWritable({mode:'exclusive'});
+                await writable.write(jsonString);
+                // Writes are staged until close. Abort if another editor saved during the write.
+                await checkMapFileVersion(handle, expected);
+                if (linked !== currentMapViewFileHandle || baseline !== mapFileVersion) throw new Error('The active MAP changed while saving.');
+                await writable.close();
+                writable = null;
+                const file = await handle.getFile();
+                if (linked !== currentMapViewFileHandle || baseline !== mapFileVersion) return;
+                mapFileVersion = {size:file.size, modified:file.lastModified, digest};
+                currentMapViewFileHandle = handle;
+                currentMapViewFileName = file.name;
+                updateSaveButtonLabel();
+                showMapNotification(`Saved to "${file.name}"`, '#6f42c1');
+            } catch (err) {
+                if (writable) {
+                    try { await writable.abort(); } catch {}
+                }
+                if (err.name !== 'AbortError') alert('MAP save could not be confirmed. Your edits remain in this tab. Use Save As with a new filename.\n\n' + err.message);
+            } finally {
+                mapSaveInProgress = false;
+            }
+        }
+
+        async function downloadMapViewFile(saveAs = false) {
             if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
-            const hasResults = window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups;
-            if (!hasResults) {
+            if (!window.lastBulkSearchResults?.binGroups) {
                 alert('No map data to save. Run a bulk lookup or load a save file first.');
                 return;
             }
-
-            const exportPayload = buildMapViewExportPayload();
-const jsonString = mapYearFileText(exportPayload); if (!jsonString) return;
-
-            if (currentMapViewFileHandle) {
-                try {
-                    const writable = await currentMapViewFileHandle.createWritable();
-                    await writable.write(jsonString);
-                    await writable.close();
-                    showMapNotification(`Saved to "${currentMapViewFileName}"`, '#6f42c1');
-                    return;
-                } catch (err) {
-                    if (err.name === 'AbortError') return;
-                    console.warn('Could not overwrite file, falling back:', err);
-                    currentMapViewFileHandle = null;
-                    updateSaveButtonLabel();
-                }
-            }
-
-            if (window.showSaveFilePicker) {
-                try {
-                    const handle = await window.showSaveFilePicker({
-                        suggestedName: currentMapViewFileName || `map-view-${new Date().toISOString().slice(0, 10)}.json`,
-                        types: [{ description: 'Map View JSON', accept: { 'application/json': ['.json'] } }]
-                    });
-                    const writable = await handle.createWritable();
-                    await writable.write(jsonString);
-                    await writable.close();
-
-                    currentMapViewFileHandle = handle;
-                    const file = await handle.getFile();
-                    currentMapViewFileName = file.name;
-                    updateSaveButtonLabel();
-                    showMapNotification(`Saved to "${currentMapViewFileName}" — future saves will overwrite`, '#6f42c1');
-                    return;
-                } catch (err) {
-                    if (err.name === 'AbortError') return;
-                    console.warn('showSaveFilePicker failed, falling back to download:', err);
-                }
-            }
-
-            const blob = new Blob([jsonString], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const fileName = currentMapViewFileName || `map-view-${new Date().toISOString().slice(0, 10)}.json`;
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = fileName;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-            showMapNotification('Map view saved to file', '#6f42c1');
+            const jsonString = mapYearFileText(buildMapViewExportPayload());
+            if (jsonString) await saveMapJson(jsonString, saveAs === true);
         }
 
         async function saveMapViewAs() {
-            if (historicalMapYear) return showMapNotification('Return to the active map to make permanent changes.','#b45309');
-            const hasResults = window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups;
-            if (!hasResults) {
-                alert('No map data to save. Run a bulk lookup or load a save file first.');
-                return;
-            }
-
-            const exportPayload = buildMapViewExportPayload();
-const jsonString = mapYearFileText(exportPayload); if (!jsonString) return;
-
-            if (window.showSaveFilePicker) {
-                try {
-                    const handle = await window.showSaveFilePicker({
-                        suggestedName: `map-view-${new Date().toISOString().slice(0, 10)}.json`,
-                        types: [{ description: 'Map View JSON', accept: { 'application/json': ['.json'] } }]
-                    });
-                    const writable = await handle.createWritable();
-                    await writable.write(jsonString);
-                    await writable.close();
-
-                    currentMapViewFileHandle = handle;
-                    const file = await handle.getFile();
-                    currentMapViewFileName = file.name;
-                    updateSaveButtonLabel();
-                    showMapNotification(`Saved to "${currentMapViewFileName}"`, '#6f42c1');
-                    return;
-                } catch (err) {
-                    if (err.name === 'AbortError') return;
-                    console.warn('showSaveFilePicker failed, falling back to download:', err);
-                }
-            }
-
-            const blob = new Blob([jsonString], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const fileName = `map-view-${new Date().toISOString().slice(0, 10)}.json`;
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = fileName;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-            showMapNotification('Map view saved to file', '#6f42c1');
+            return downloadMapViewFile(true);
         }
-
         function normalizeDobDateValue(value) {
             if (!value) return '';
-            const parsed = new Date(value);
-            return isNaN(parsed.getTime()) ? String(value) : parsed.toISOString().slice(0, 10);
+            const parsed = parseMapInspectionDate(value);
+            return parsed ? formatLocalDateInputValue(parsed) : String(value);
         }
 
         function isDobServiceUnavailableError(error) {
@@ -14189,7 +14174,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
         /** Device Report-style details body for new-device review dropdowns. */
         function renderMapDeviceReportBodyHtml(device, options) {
             const opts = options || {};
-            const currentYear = opts.currentYear || mapToday().getFullYear();
+            const currentYear = opts.currentYear || getMapDisplayedCalendarYear();
             const today = opts.today || mapToday();
             const idPrefix = String(opts.idPrefix || 'devReport').replace(/[^a-zA-Z0-9_-]/g, '_');
             const binHint = opts.bin || (device && device.bin) || '';
@@ -14206,7 +14191,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             } else if (isRemoved) {
                 nextTestHtml = `<span style="color:#888;font-style:italic;">N/A (${statusUp.includes('DELETED') ? 'Deleted' : 'Removed'})</span>`;
             } else if (pending.length === 0) {
-                nextTestHtml = '<span style="color:#4CAF50;font-weight:600;">All tests complete ✓</span>';
+                nextTestHtml = `<span style="color:#4CAF50;font-weight:600;">All tests complete for ${currentYear} ✓</span>`;
             } else {
                 const nextTestLabel = escapeMapSuggestionHtml(nextTestAvailability.nextTest || pending[0]);
                 const morePending = pending.length > 1
@@ -14262,7 +14247,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
                     <div id="${idPrefix}_violations" style="display:none;padding:0 10px 10px 10px;">
                         ${violations.map((v, violationIndex) => {
                             const issueDateRaw = v.violation_issue_date || v.violation_date;
-                            const issueDate = issueDateRaw ? new Date(issueDateRaw).toLocaleDateString() : 'N/A';
+                            const issueDate = issueDateRaw ? formatDobCalendarDate(issueDateRaw) : 'N/A';
                             const statusText = v.violation_status || 'N/A';
                             const vStatusUp = statusText.toUpperCase();
                             const statusColor = vStatusUp.includes('ACTIVE') || vStatusUp.includes('OPEN') ? '#ff6b6b' :
@@ -15627,7 +15612,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         );
                     } else {
                         const saveHint = currentMapViewFileHandle
-                            ? ' Click Save to overwrite the linked file.'
+                            ? ' Click Save to update the linked file.'
                             : ' Save the map view to keep these updates in your file.';
                         const autoCompleteText = autoCompletedRows.length > 0
                             ? ` ${autoCompletedRows.length} building${autoCompletedRows.length !== 1 ? 's' : ''} auto-marked completed.`
@@ -15693,8 +15678,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function mapExcelDate(value) {
             if (!value) return '';
-            const date = new Date(value);
-            return isNaN(date.getTime()) ? '' : date.toLocaleDateString();
+            return formatDobCalendarDate(value, '');
         }
 
         function mapExcelSafeSheetName(name, usedNames) {
@@ -17565,7 +17549,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function mapTextViewExportFileName(extension, meta, date) {
-            const day = date || mapToday().toISOString().slice(0, 10);
+            const day = date || formatLocalDateInputValue(mapToday());
             const heading = String((meta && meta.heading) || 'map-text-view')
                 .toLowerCase()
                 .replace(/&/g, ' and ')
@@ -19483,7 +19467,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     .replace(/\.json$/i, '')
                     .replace(/[^\w\-]+/g, '-')
                     .replace(/^-+|-+$/g, '') || 'map-view';
-                XLSX.writeFile(workbook, `${baseName}-map-view-${mapToday().toISOString().slice(0, 10)}.xlsx`);
+                XLSX.writeFile(workbook, `${baseName}-map-view-${formatLocalDateInputValue(mapToday())}.xlsx`);
                 showMapNotification('Map view exported to Excel', '#28a745');
             } catch (error) {
                 console.error('Error exporting map view to Excel:', error);
@@ -19572,11 +19556,15 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory,
                     const parsed = JSON.parse(text);
                     const view = normalizeImportedMapView(parsed);
 
-                    currentMapViewFileHandle = handle;
+                    const digest = await mapFileDigest(text);
+                    currentMapViewFileHandle = null;
+                    mapFileVersion = null;
                     currentMapViewFileName = file.name;
                     restoreMapViewState(view);
+                    mapFileVersion = {size:file.size, modified:file.lastModified, digest};
+                    currentMapViewFileHandle = handle;
                     updateSaveButtonLabel();
-                    showMapNotification(`Loaded "${file.name}" — Save will overwrite this file`, '#17a2b8');
+                    showMapNotification(`Loaded "${file.name}" — Save checks for changes before overwriting`, '#17a2b8');
                 } catch (err) {
                     if (err.name !== 'AbortError') {
                         console.error('Error loading map view file:', err);
@@ -20098,6 +20086,7 @@ if (rolled) announceInspectionRollover(view,previous);
                 const parsed = JSON.parse(text);
                 const view = normalizeImportedMapView(parsed);
                 currentMapViewFileHandle = null;
+                mapFileVersion = null;
                 currentMapViewFileName = file.name;
                 restoreMapViewState(view);
                 updateSaveButtonLabel();
@@ -21263,9 +21252,9 @@ if (rolled) announceInspectionRollover(view,previous);
             `;
             
             devices.forEach((device, idx) => {
-                const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 
                 const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
                 const hasCat1ThisYear = cat1Date && cat1Date.getFullYear() === currentYear;
@@ -27650,9 +27639,9 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             }
             // Try native date parse as last resort
             try {
-                const d = new Date(s);
-                if (!isNaN(d.getTime())) {
-                    return d.toISOString().slice(0,10);
+                const d = parseMapInspectionDate(s);
+                if (d) {
+                    return formatLocalDateInputValue(d);
                 }
             } catch(e) {}
             return null;
@@ -28495,6 +28484,11 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             return date;
         }
 
+        function formatDobCalendarDate(value, fallback = 'N/A') {
+            const date = parseMapInspectionDate(value);
+            return date ? date.toLocaleDateString() : fallback;
+        }
+
         function parseMapInspectionDate(value) {
             if (!value) return null;
             if (value instanceof Date) return isNaN(value.getTime()) ? null : new Date(value.getTime());
@@ -28502,7 +28496,8 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const isoDate = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/);
             if (isoDate) {
                 const localDate = new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
-                return isNaN(localDate.getTime()) ? null : localDate;
+                return localDate.getFullYear() === Number(isoDate[1]) && localDate.getMonth() === Number(isoDate[2]) - 1 &&
+                    localDate.getDate() === Number(isoDate[3]) ? localDate : null;
             }
             const parsed = new Date(text);
             return isNaN(parsed.getTime()) ? null : parsed;
@@ -29006,7 +29001,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const address = group.address || group.label || reportBin || 'Custom location';
             const devices = group.devices || [];
             const activeDeviceCount = countMapJobDevices(devices);
-            const currentYear = mapToday().getFullYear();
+            const currentYear = getMapDisplayedCalendarYear();
             const today = mapToday(); today.setHours(0,0,0,0);
             const binLabel = reportBin ? (`BIN ${reportBin}`) : 'Additional location';
             const binForJs = String(reportBin || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -29135,7 +29130,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                         <div style="font-size:13px;font-weight:800;color:#ff9800;margin-bottom:6px;">CAT 5 Required</div>
                         ${reportSummary.cat5RequiredDevices.length > 0
                             ? `${cat5RequiredList}${reportSummary.cat5RequiredDevices.length > 8 ? `<div style="font-size:11px;opacity:0.65;margin-top:6px;text-align:center;">+${reportSummary.cat5RequiredDevices.length - 8} more CAT 5 required device${reportSummary.cat5RequiredDevices.length - 8 === 1 ? '' : 's'}...</div>` : ''}`
-                            : `<div style="font-size:12px;color:var(--text-color);opacity:0.78;">None are due for this calendar year.</div>`}
+                            : `<div style="font-size:12px;color:var(--text-color);opacity:0.78;">None are due for ${currentYear}.</div>`}
                     </div>
                 </div>
             `;
@@ -29149,9 +29144,9 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                     const statusText = (device.device_status || '').toUpperCase();
                     if (statusText.includes('REMOVED') || statusText.includes('DELETED')) return 0;
 
-                    const pviDate  = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                    const pviDate  = parseMapInspectionDate(device.periodic_latest_inspection);
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const isDismantled = statusText.includes('DISMANTLED');
                     const mostRecent = isDismantled
                         ? pviDate
@@ -29213,7 +29208,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                     } else if (isRemoved) {
                         nextTestHtml = `<span style="color:#888;font-style:italic;">N/A (${statusUp.includes('DELETED') ? 'Deleted' : 'Removed'})</span>`;
                     } else if (pending.length === 0) {
-                        nextTestHtml = '<span style="color:#4CAF50;font-weight:600;">All tests complete ✓</span>';
+                        nextTestHtml = `<span style="color:#4CAF50;font-weight:600;">All tests complete for ${currentYear} ✓</span>`;
                     } else {
                         const nextTestLabel = escapeMapSuggestionHtml(nextTestAvailability.nextTest || pending[0]);
                         const morePending = pending.length > 1
@@ -29338,7 +29333,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                             <div id="deviceViolations_${bin}_${deviceIndex}" style="display:none;padding:0 10px 10px 10px;">
                                 ${(device.violations || []).map((v, violationIndex) => {
                                     const issueDateRaw = v.violation_issue_date || v.violation_date;
-                                    const issueDate = issueDateRaw ? new Date(issueDateRaw).toLocaleDateString() : 'N/A';
+                                    const issueDate = issueDateRaw ? formatDobCalendarDate(issueDateRaw) : 'N/A';
                                     const statusText = v.violation_status || 'N/A';
                                     const statusUp = statusText.toUpperCase();
                                     const statusColor = statusUp.includes('ACTIVE') || statusUp.includes('OPEN') ? '#ff6b6b' :
@@ -29510,14 +29505,14 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                                     onchange="filterDeviceReportModal()"
                                     style="padding:8px 10px;background:var(--card-bg);color:var(--text-color);border:1px solid var(--input-border);border-radius:6px;font-size:13px;min-width:190px;max-width:280px;">
                                 <option value="all">All devices</option>
-                                <option value="no-tests-year">No tests this year</option>
+                                <option value="no-tests-year">No tests in ${currentYear}</option>
                                 <option value="any-pending">Missing any required test</option>
                                 <option value="missing-pvi">Missing PVI</option>
                                 <option value="missing-cat1">Missing CAT 1</option>
                                 <option value="missing-cat5">Missing CAT 5</option>
-                                <option value="has-pvi">PVI done this year</option>
-                                <option value="has-cat1">CAT 1 done this year</option>
-                                <option value="has-cat5">CAT 5 done this year</option>
+                                <option value="has-pvi">PVI done in ${currentYear}</option>
+                                <option value="has-cat1">CAT 1 done in ${currentYear}</option>
+                                <option value="has-cat5">CAT 5 done in ${currentYear}</option>
                                 <option value="all-complete">All required tests complete</option>
                                 <option value="not-applicable">Not mine (N/A)</option>
                             </select>
@@ -38655,7 +38650,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             
                             // Track only removed/deleted devices - dismantled devices still need PVI tests
                             if (isRemoved) {
-                                const statusDate = device.status_date ? new Date(device.status_date).toLocaleDateString() : 'N/A';
+                                const statusDate = device.status_date ? formatDobCalendarDate(device.status_date) : 'N/A';
                                 removedDeletedDevices.push({
                                     number: device.device_number,
                                     type: device.device_type || 'Unknown',
@@ -38667,9 +38662,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             // Skip removed devices from testing calculations and the Devices count
                             if (isRemoved) return;
                             
-                            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
                             const hasCat1 = cat1Date && cat1Date.getFullYear() === currentYear;
                             const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, bin);
@@ -38944,7 +38939,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 // Generate list for violation details
                 const violationDetailsList = building.violationDetails.slice(0, 10).map(v => {
                     const truncatedDesc = v.description.length > 80 ? v.description.substring(0, 80) + '...' : v.description;
-                    const issueDate = v.issueDate ? new Date(v.issueDate).toLocaleDateString() : '';
+                    const issueDate = v.issueDate ? formatDobCalendarDate(v.issueDate) : '';
                     return `<div style="font-size: 11px; padding: 6px 0; border-bottom: 1px solid rgba(255,107,107,0.2);">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
                             <span style="font-weight: 600; color: #ff6b6b;">Device: ${v.deviceNumber}</span>
@@ -39280,7 +39275,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 `;
 
                 marker.bindPopup(popupContent, mapLocationPopupOptions());
-                attachMapTestingAvailabilityTooltip(marker, building.address || ('BIN ' + building.bin), building, mapToday().getFullYear(), building.bin);
+                attachMapTestingAvailabilityTooltip(marker, building.address || ('BIN ' + building.bin), building, building.calendarYear, building.bin);
                 attachMapMarkerPopupClickHandler(marker);
                 attachMapMarkerSelectHandler(marker, building.bin);
                 mapMarkers.push(marker);
@@ -39338,7 +39333,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         
                         // Track removed/deleted devices
                         if (isRemoved) {
-                            const statusDate = device.status_date ? new Date(device.status_date).toLocaleDateString() : 'N/A';
+                            const statusDate = device.status_date ? formatDobCalendarDate(device.status_date) : 'N/A';
                             removedDeletedDevices.push({
                                 number: device.device_number,
                                 type: device.device_type || 'Unknown',
@@ -39350,9 +39345,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         // Skip removed devices from testing calculations and the Devices count
                         if (isRemoved) return;
                         
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
                         const hasCat1 = cat1Date && cat1Date.getFullYear() === currentYear;
                         const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, location.bin);
@@ -39581,7 +39576,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 
                 const violationDetailsList = violationDetails.slice(0, 10).map(v => {
                     const truncatedDesc = v.description.length > 80 ? v.description.substring(0, 80) + '...' : v.description;
-                    const issueDate = v.issueDate ? new Date(v.issueDate).toLocaleDateString() : '';
+                    const issueDate = v.issueDate ? formatDobCalendarDate(v.issueDate) : '';
                     return `<div style="font-size: 11px; padding: 6px 0; border-bottom: 1px solid rgba(255,107,107,0.2);">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
                             <span style="font-weight: 600; color: #ff6b6b;">Device: ${v.deviceNumber}</span>
@@ -39841,7 +39836,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 `;
 
                 additionalMarker.bindPopup(additionalPopupContent, mapLocationPopupOptions());
-                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, mapToday().getFullYear(), location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location), getAdditionalLocationKindTooltipHtml(location));
+                attachMapTestingAvailabilityTooltip(additionalMarker, additionalMarker._mapMarkerMeta.title, { readyDevices, notReadyDevices, completedDevices }, calendarYear, location.bin ? String(location.bin) : '', location.bin ? String(location.bin) : getAdditionalLocationCompletionKey(location), getAdditionalLocationKindTooltipHtml(location));
                 attachMapMarkerPopupClickHandler(additionalMarker);
                 additionalLocationMarkers.push(additionalMarker);
                 if (!shouldHideCompletedAdditionalLocation(location)) {
@@ -40639,9 +40634,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const cat5NotRequired = Boolean(cat5ExemptionLabel);
                     
                     // Calculate inspection dates
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                     
                     // Find most recent date
                     const dates = [cat1Date, cat5NotRequired ? null : cat5Date, pviDate].filter(date => date !== null);
@@ -40749,7 +40744,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const violationNumbers = activeViolations.map(v => v.violation_number || 'N/A').join('; ');
                     const violationIssueDates = activeViolations.map(v => {
                         const date = v.violation_issue_date || v.violation_date;
-                        return date ? new Date(date).toLocaleDateString() : 'N/A';
+                        return date ? formatDobCalendarDate(date) : 'N/A';
                     }).join('; ');
                     const violationStatuses = activeViolations.map(v => v.violation_status || 'N/A').join('; ');
                     const violationTypes = activeViolations.map(v => v.violation_type || 'N/A').join('; ');
@@ -40813,7 +40808,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 XLSX.utils.book_append_sheet(wb, ws, 'BIN Export');
                 
                 // Generate and download the file
-                XLSX.writeFile(wb, `bin_${binNumber}_complete_export_${new Date().toISOString().split('T')[0]}.xlsx`);
+                XLSX.writeFile(wb, `bin_${binNumber}_complete_export_${formatLocalDateInputValue(new Date())}.xlsx`);
                 
                 // Restore button
                 exportButton.textContent = originalText;
@@ -40949,7 +40944,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const permitNumbers = permits.map(p => p.permit_number || p.job_filing_number || 'N/A').join('; ');
                             const permitIssueDates = permits.map(p => {
                                 const date = p.issuance_date;
-                                return date ? new Date(date).toLocaleDateString() : 'N/A';
+                                return date ? formatDobCalendarDate(date) : 'N/A';
                             }).join('; ');
                             const permitPermittees = permits.map(p => p.permittee_s_name || p.business_name || 'N/A').join('; ');
                             const permitFilingStatus = permits.map(p => p.filing_status || 'N/A').join('; ');
@@ -40963,7 +40958,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const violationNumbers = activeViolations.map(v => v.violation_number || 'N/A').join('; ');
                             const violationIssueDates = activeViolations.map(v => {
                                 const date = v.violation_issue_date || v.violation_date;
-                                return date ? new Date(date).toLocaleDateString() : 'N/A';
+                                return date ? formatDobCalendarDate(date) : 'N/A';
                             }).join('; ');
                             const violationStatuses = activeViolations.map(v => v.violation_status || 'N/A').join('; ');
                             const violationTypes = activeViolations.map(v => v.violation_type || 'N/A').join('; ');
@@ -40973,9 +40968,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             }).join('; ');
 
                             // Calculate test completion status
-                            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             
                             const pviDisplay = pviDate ? pviDate.toLocaleDateString() : 'N/A';
                             const cat1Display = cat1Date ? cat1Date.toLocaleDateString() : 'N/A';
@@ -41237,7 +41232,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 XLSX.utils.book_append_sheet(wb, ws, 'Device Lookup');
                 
                 // Generate and download the file
-                XLSX.writeFile(wb, `device_lookup_results_${new Date().toISOString().split('T')[0]}.xlsx`);
+                XLSX.writeFile(wb, `device_lookup_results_${formatLocalDateInputValue(new Date())}.xlsx`);
 
                 // Restore button
                 if (exportButton) {
@@ -41261,9 +41256,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
          */
         function computeDeviceRefreshFields(device, machineType) {
             const currentYear = new Date().getFullYear();
-            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
             const hasPVIThisYear = pviDate && pviDate.getFullYear() === currentYear;
             const hasCat1ThisYear = cat1Date && cat1Date.getFullYear() === currentYear;
@@ -41409,7 +41404,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function getBulkExportUpdateSuggestedName() {
             const baseName = (bulkExportUpdateFileName || 'device_lookup').replace(/\.(xlsx|xls|csv)$/i, '');
-            return `${baseName}_updated_${new Date().toISOString().split('T')[0]}.xlsx`;
+            return `${baseName}_updated_${formatLocalDateInputValue(new Date())}.xlsx`;
         }
 
         function showBulkExportUpdateSaveMessage(message) {
@@ -41602,7 +41597,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         fresh['Violation Numbers'] = active.map(v => v.violation_number || 'N/A').join('; ') || 'N/A';
                         fresh['Violation Issue Dates'] = active.map(v => {
                             const date = v.violation_issue_date || v.violation_date;
-                            return date ? new Date(date).toLocaleDateString() : 'N/A';
+                            return date ? formatDobCalendarDate(date) : 'N/A';
                         }).join('; ') || 'N/A';
                         fresh['Violation Types'] = active.map(v => v.violation_type || 'N/A').join('; ') || 'N/A';
                         fresh['Violation Descriptions'] = active.map(v => v.violation_description || v.violation_remarks || 'N/A').join('; ') || 'N/A';
@@ -41737,7 +41732,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
                 const canOverwrite = !!fileHandle && /\.xlsx$/i.test(file.name);
                 let saveHint = canOverwrite
-                    ? `Save will overwrite "${file.name}". Use Save As to write to a different file.`
+                    ? `Save checks for changes before updating "${file.name}". Use Save As to write to a different file.`
                     : fileHandle
                         ? `Data refreshed from "${file.name}". Use Save or Save As to download the updated .xlsx file.`
                         : 'Use Save or Save As below to download the updated file to your computer.';
@@ -41994,7 +41989,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const violationNumbers = activeViolations.map(v => v.violation_number || 'N/A').join('; ');
                             const violationIssueDates = activeViolations.map(v => {
                                 const date = v.violation_issue_date || v.violation_date;
-                                return date ? new Date(date).toLocaleDateString() : 'N/A';
+                                return date ? formatDobCalendarDate(date) : 'N/A';
                             }).join('; ');
                             const violationStatuses = activeViolations.map(v => v.violation_status || 'N/A').join('; ');
                             const violationTypes = activeViolations.map(v => v.violation_type || 'N/A').join('; ');
@@ -42012,7 +42007,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const permitNumbers = permits.map(p => p.permit_number || p.job_filing_number || 'N/A').join('; ');
                             const permitIssueDates = permits.map(p => {
                                 const date = p.issuance_date;
-                                return date ? new Date(date).toLocaleDateString() : 'N/A';
+                                return date ? formatDobCalendarDate(date) : 'N/A';
                             }).join('; ');
                             const permitPermittees = permits.map(p => p.permittee_s_name || p.business_name || 'N/A').join('; ');
                             const permitFilingStatus = permits.map(p => p.filing_status || 'N/A').join('; ');
@@ -42023,9 +42018,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             }).join('; ');
 
                             // Calculate test completion status
-                            const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
-                            const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                            const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
+                            const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
+                            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             
                             const pviDisplay = pviDate ? pviDate.toLocaleDateString() : 'N/A';
                             const cat1Display = cat1Date ? cat1Date.toLocaleDateString() : 'N/A';
@@ -42362,7 +42357,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             ${violations.map(v => `
                                 <div style="margin-bottom: 10px; padding: 10px; background: #1c1c1c; border-radius: 5px;">
                                     <strong>Violation #:</strong> ${escapeMapSuggestionHtml(v.violation_number || 'N/A')}<br>
-                                    <strong>Issue Date:</strong> ${escapeMapSuggestionHtml(v.violation_issue_date ? new Date(v.violation_issue_date).toLocaleDateString() : 'N/A')}<br>
+                                    <strong>Issue Date:</strong> ${escapeMapSuggestionHtml(v.violation_issue_date ? formatDobCalendarDate(v.violation_issue_date) : 'N/A')}<br>
                                     <strong>Status:</strong> ${escapeMapSuggestionHtml(v.violation_status || 'N/A')}<br>
                                     <strong>Type:</strong> ${escapeMapSuggestionHtml(v.violation_type || 'N/A')}<br>
                                     <strong>Remarks:</strong> ${escapeMapSuggestionHtml(v.violation_remarks || 'N/A')}
@@ -42860,9 +42855,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const cat5NotRequiredLookup = Boolean(cat5ExemptionLabelLookup);
 
                     // Format dates and calculate most recent inspection
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                     
                     // Find most recent date
                     const dates = [cat1Date, cat5NotRequiredLookup ? null : cat5Date, pviDate].filter(date => date !== null);
@@ -42962,7 +42957,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                                         ${activeViolations.map(v => `
                                             <div style="margin-bottom: 10px; padding: 10px; background: var(--input-bg); border-radius: 5px; border: 1px solid var(--input-border);">
                                                 <strong style="color: var(--header-color);">Violation #:</strong> ${escapeMapSuggestionHtml(v.violation_number || 'N/A')}<br>
-                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${new Date(v.violation_issue_date).toLocaleDateString()}<br>
+                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${formatDobCalendarDate(v.violation_issue_date)}<br>
                                                 <strong style="color: var(--header-color);">Status:</strong> ${escapeMapSuggestionHtml(v.violation_status || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Type:</strong> ${escapeMapSuggestionHtml(v.violation_type || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Remarks:</strong> ${escapeMapSuggestionHtml(v.violation_remarks || 'N/A')}
@@ -43091,9 +43086,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const cat5ExemptionLabelLookup = getCat5ExemptionLabel(device, deviceInfo?.machine_type);
 
                     // Format dates and calculate most recent inspection
-                    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
 
                     // Find most recent date (exclude CAT 5 for hydraulic/wheelchair lift devices since it's not required)
                     const dates = [cat1Date, cat5NotRequiredLookup ? null : cat5Date, pviDate].filter(date => date !== null);
@@ -43248,7 +43243,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                                         ${activeViolations.map(v => `
                                             <div style="margin-bottom: 10px; padding: 10px; background: var(--input-bg); border-radius: 5px; border: 1px solid var(--input-border);">
                                                 <strong style="color: var(--header-color);">Violation #:</strong> ${escapeMapSuggestionHtml(v.violation_number || 'N/A')}<br>
-                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${new Date(v.violation_issue_date).toLocaleDateString()}<br>
+                                                <strong style="color: var(--header-color);">Issue Date:</strong> ${formatDobCalendarDate(v.violation_issue_date)}<br>
                                                 <strong style="color: var(--header-color);">Status:</strong> ${escapeMapSuggestionHtml(v.violation_status || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Type:</strong> ${escapeMapSuggestionHtml(v.violation_type || 'N/A')}<br>
                                                 <strong style="color: var(--header-color);">Remarks:</strong> ${escapeMapSuggestionHtml(v.violation_remarks || 'N/A')}
@@ -43619,9 +43614,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
                     group.devices.forEach(device => {
                         // Check if all dates are the same (acceptance test indicator)
-                        const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-                        const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-                        const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+                        const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
                         const allDatesAreSame = cat1Date && cat5Date && pviDate &&
                             cat1Date.getTime() === cat5Date.getTime() &&
                             cat5Date.getTime() === pviDate.getTime();
@@ -43855,7 +43850,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const violationNumbers = activeViolations.map(v => v.violation_number || 'N/A').join('; ');
                             const violationIssueDates = activeViolations.map(v => {
                                 const date = v.violation_issue_date || v.violation_date;
-                                return date ? new Date(date).toLocaleDateString() : 'N/A';
+                                return date ? formatDobCalendarDate(date) : 'N/A';
                             }).join('; ');
                             const violationStatuses = activeViolations.map(v => v.violation_status || 'N/A').join('; ');
                             const violationTypes = activeViolations.map(v => v.violation_type || 'N/A').join('; ');
@@ -45532,8 +45527,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function renderDobPermitInformation(deviceNumber, result) {
-            const dateValue = value => value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : -Infinity;
-            const formatPermitDate = (value, fallback) => dateValue(value) === -Infinity ? fallback : new Date(value).toLocaleDateString();
+            const dateValue = value => parseMapInspectionDate(value)?.getTime() ?? -Infinity;
+            const formatPermitDate = (value, fallback) => formatDobCalendarDate(value, fallback);
             const newestFirst = (a, b) => dateValue(b.issuance_date) - dateValue(a.issuance_date);
             const permits = (result.permits || []).slice().sort(newestFirst);
             const buildingPermits = (result.buildingPermits || []).slice().sort(newestFirst);
@@ -46347,7 +46342,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
     </script>
 
-    <script src="device-filter-functions.js"></script>
+    <script src="device-filter-functions.js?v=20261230"></script>
     <script>
         // The wide DOB layout reserves room beside the ELV3 Lookup panel while it is open.
         (function trackQuickLookupPanelSpace() {

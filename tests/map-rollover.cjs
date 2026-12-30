@@ -28,7 +28,7 @@ const src = [ "let historicalMapYear=0; const ELV3_UPLOAD_LIMITS={mapViewBytes:5
 const test = `
 const mapPlanner={normalize};
 
-const getMapDeviceTestBypass=()=>null, getMapCompleted=()=>v.completed, getMapTestDates=()=>({}),getMapBuildingAddressForBin=()=> 'Test';
+const getMapGroupForBin=bin=>v.lastBulkSearchResults.binGroups[bin], getMapDeviceTestBypass=()=>null, getMapCompleted=()=>v.completed, getMapTestDates=()=>({}),getMapBuildingAddressForBin=()=> 'Test';
 const key='1234567::1P1';
 const d={device_number:'1P1',device_type:'Elevator',cat5_latest_report_filed:'2022-01-01',periodic_latest_inspection:'2026-12-20'};
 const v=normalizeImportedMapView({exportedAt:Date.parse('2026-12-31T12:00:00Z'),view:{

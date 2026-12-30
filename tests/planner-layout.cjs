@@ -9,6 +9,7 @@ function block(start,end) {
 const code=[
     block("function open(view,filter='',bin='')",'// Read-only DOB evidence'),
     block('let last, drag, timer;', 'bar.onpointerdown='),
+    block('function locate(bin)', 'search.oninput='),
     block('dialog.onclick=e=>{','let last, drag, timer;')
 ].join('\n');
 const check=(ok,label)=>{if(!ok)throw Error(label)};
@@ -34,6 +35,7 @@ const localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
 const enterMapDashboard=()=>mapDashboardActive=true,exitMapDashboard=()=>mapDashboardActive=false;
 const dates={},body={scrollTop:31,querySelector:()=>editing},search={},status={},type={};
 const today=()=> '2027-01-02',getMapDisplayedCalendarYear=()=>2027,confirm=()=>false;
+const matchMedia=()=>({matches:false});
 const innerWidth=1300,innerHeight=900;
 const openMapDashboardBuilding=bin=>located=bin;
 function click(dataset) {

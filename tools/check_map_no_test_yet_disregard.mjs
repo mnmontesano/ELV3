@@ -20,6 +20,7 @@ assert.ok(windowStart >= 0, 'startOfMapLocalDay must exist');
 assert.ok(helperEnd > windowStart, 'keepMapNoTestYetLocationVisible must follow remaining-device helpers');
 
 const context = vm.createContext({
+    mapToday: () => new Date(),
     window: { lastBulkSearchResults: { binGroups: {} } },
     Date,
     Object,

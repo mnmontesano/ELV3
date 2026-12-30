@@ -19,6 +19,7 @@ const activity = [];
 const notifications = [];
 const noteFields = {};
 const context = {
+    mapToday: () => new Date(),
     console,
     localStorage: {
         getItem(key) { return storage.has(key) ? storage.get(key) : null; },
@@ -58,9 +59,10 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext([
+    sliceBetween('function mapBypassApplies(', 'function partitionInspectionYear('),
     sliceBetween('        function normalizeImportedTestBypasses(rawBypasses, label) {', '        function normalizeImportedNoTestByJuneDisregarded(rawDisregarded) {'),
     sliceBetween('        function getMapTestBypassConfig(kind) {', '        function syncMapNoteDraft(bin, value) {'),
-    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint) {', '        function getMapDeviceReportNextTestAvailability(testInfo, today) {')
+    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportNextTestAvailability(testInfo, today) {')
 ].join('\n'), context);
 
 function device(extra) {
@@ -92,7 +94,7 @@ assert.equal(info.pviBypassed, true);
 assert.equal(info.requiresCat1, true, 'CAT 1 is unchanged by a PVI bypass');
 assert.equal(context.getMapDeviceReportPendingTests(info).includes('PVI'), false);
 assert.match(context.formatMapAnnualTestStatusHtml(info, 'pvi'), /Not required \(bypassed\)/);
-assert.match(notifications.at(-1), /PVI bypass saved for future years/);
+assert.match(notifications.at(-1), /PVI bypass saved for 1P1/);
 
 noteFields.cat1BypassNote_1000001_1P1 = { value: 'Converted to freight & not our CAT 1' };
 context.saveMapDeviceTestBypassNote('cat1', '1000001', '1P1');
@@ -155,6 +157,7 @@ assert.equal(info.countsCat5ForYear, false);
 assert.equal(info.cat5BypassNote, 'Five year waiver');
 
 const savedPvi = JSON.parse(storage.get(context.MAP_PVI_BYPASSES_STORAGE_KEY));
+assert.equal(context.getMapDeviceReportTestInfo(device(), 2027, '1000001').pviBypassed, true, 'permanent bypass carries forward');
 assert.equal(savedPvi['1000001::1P1'].bypassed, true);
 context.mapPviBypasses = {};
 context.setMapPviBypasses({});

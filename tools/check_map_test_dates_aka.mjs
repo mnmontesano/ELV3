@@ -35,9 +35,12 @@ const aliases = {
 };
 
 const context = {
+    mapToday: () => new Date(),
     console,
     Date,
+    Event,
     window: {
+        dispatchEvent() {},
         lastBulkSearchResults: {
             binGroups: {
                 '1000001': { address: '1 W 59TH ST' },

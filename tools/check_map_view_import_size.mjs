@@ -20,6 +20,8 @@ assert.ok(end > start, 'map view restore must follow the import helpers');
 const context = vm.createContext({
     ELV3_UPLOAD_LIMITS: Object.freeze({ mapViewBytes }),
     MAP_ADDRESS_ALIAS_MAX: 5000,
+    mapPlanner:{normalize: v=>v||{}},
+    mapToday:()=>new Date(),
     isMapBinStoreKey: key => /^\d{6,7}$/.test(key),
     isValidMapCompletedStoreKey: key => /^\d{6,7}$/.test(key),
     normalizeImportedCat5Bypasses: () => ({}),
@@ -30,7 +32,7 @@ const context = vm.createContext({
     normalizeMapCompletedTestType: value => value || '',
     parseMapTimestamp: value => value || null
 });
-vm.runInContext(html.slice(start, end) + `
+vm.runInContext(html.slice(html.indexOf('function readInspectionYears('),html.indexOf('function mapBypassApplies(')) + html.slice(start, end) + `
 this.sanitizeImportedMapValue = sanitizeImportedMapValue;
 this.normalizeImportedMapView = normalizeImportedMapView;
 `, context);
