@@ -17,9 +17,10 @@ const view = {
 };
 const visible = new Set();
 const context = {
+    mapToday: () => new Date(),
     view, mapTestDates: view.testDates, monthLabels: { '1000001': 'December' },
     activeMonthFilters: new Set(), isMapBinStoreKey: key => /^\d{7}$/.test(key),
-    isMapFutureYearView: () => false, getMapInspectionCalendarYear: () => 2026,
+    isMapFutureYearView: () => false, getMapDisplayedCalendarYear: () => 2026, getMapInspectionCalendarYear: () => 2026,
     getAdditionalLocations: () => locations, shouldHideCompletedAdditionalLocation: () => false,
     additionalLocationMarkers: locations.map((_, index) => ({ index, getLatLng() {} })),
     buildingMap: {

@@ -5,25 +5,25 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const start = html.indexOf('        function getMapDeviceReportTestInfo(device, currentYear, binHint) {');
+const start = html.indexOf('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {');
 assert.ok(start >= 0, 'getMapDeviceReportTestInfo must exist');
 const end = html.indexOf('        function getMapDeviceReportPendingTests(testInfo) {', start);
 assert.ok(end > start, 'getMapDeviceReportPendingTests must follow getMapDeviceReportTestInfo');
 
 const context = {
+    mapToday: () => new Date(),
     isNotApplicableMapDevice: device => !!device.map_not_applicable,
     isDumbwaiterDevice: () => false,
     isConveyorDevice: () => false,
     isAccessibilityLiftDevice: () => false,
     isHydraulicDevice: device => String(device.machine_type || '').toUpperCase() === 'HYDRAULIC',
     isEscalatorOrMovingWalkDevice: () => false,
-    isMapDeviceCat5Bypassed: device => !!device.bypassed,
-    isMapDeviceCat1Bypassed: device => !!device.cat1Bypassed,
-    isMapDevicePviBypassed: device => !!device.pviBypassed,
+    mapBypassApplies: entry => !!entry.bypassed,
+    getMapDeviceTestBypass: (kind, device) => ({bypassed:device[kind==='cat5'?'bypassed':kind+'Bypassed']}),
     getMapDeviceCat5BypassNote: () => '',
     getMapDeviceCat1BypassNote: () => 'cat 1 note',
     getMapDevicePviBypassNote: () => 'pvi note',
-    findMapBinForDevice: () => '',
+    findMapBinForDevice: device => device,
     parseMapInspectionDate(value) {
         const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
         return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;

@@ -46,7 +46,8 @@ const ctx = vm.createContext({ console:{error:()=>{}}, URLSearchParams, fetchWit
     normalizeBulkDeviceNumber:v=>String(v||'').trim().toUpperCase(),
     escapeMapSuggestionHtml:v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),
     DOB_DEVICE_BATCH_SIZE:50,DOB_DEVICE_BATCH_CONCURRENCY:3 });
-vm.runInContext(helper+chunk+source+'\nthis.lookup=fetchPermitInfo;this.batch=fetchPermitInfoForDevices;this.render=renderPermitDisclosure;this.removal=hasDeviceRemovalScope;',ctx);
+const calendar = html.slice(html.indexOf('        function formatDobCalendarDate('), html.indexOf('        function getMapDeviceTestingReadyDate('));
+vm.runInContext(calendar+helper+chunk+source+'\nthis.lookup=fetchPermitInfo;this.batch=fetchPermitInfoForDevices;this.render=renderPermitDisclosure;this.removal=hasDeviceRemovalScope;',ctx);
 const ids = rows => Array.from(rows,r=>r.job_filing_number).sort();
 if (process.argv.includes('--live')) {
     const [actual] = await ctx.batch([{device_number:'1P0999146',bin:'1091731'}]);

@@ -28,6 +28,7 @@ this.getTestDates = () => mapTestDates;
 
 let completedStore = {};
 const context = {
+    mapToday: () => new Date(),
     mapTestDates: {},
     getMapCompleted: () => completedStore,
     setMapCompleted: value => { completedStore = value; },

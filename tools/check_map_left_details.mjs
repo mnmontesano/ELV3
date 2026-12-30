@@ -43,7 +43,7 @@ const marker = {
     on(name, handler) { events[name] = handler; }
 };
 const context = {
-    document: { getElementById: () => button, createElement: () => ({
+    document: { querySelector: () => null, getElementById: () => button, createElement: () => ({
         setPointerCapture(id) { this.pointer = id; },
         hasPointerCapture(id) { return this.pointer === id; }
     }) },

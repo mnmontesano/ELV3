@@ -11,7 +11,7 @@ assert.match(html, /id="testDatesYearSelectModal"/);
 assert.match(html, /id="mapBulkScheduleYear"/);
 assert.match(html, /data-map-schedule-year/);
 assert.doesNotMatch(html, /schedulePlanningYear/, 'the map file does not save a Scheduling year, so it always opens on this year');
-assert.match(html, /setMapSchedulePlanningYear\(getMapInspectionCalendarYear\(new Date\(\)\), \{ silent: true \}\)/,
+assert.match(html, /setMapSchedulePlanningYear\(getMapInspectionCalendarYear\(mapToday\(\)\), \{ silent: true \}\)/,
     'loading a map file returns Scheduling year to this year');
 assert.match(html, /id="mapScheduleYearBadge"/, 'the map shows which Scheduling year is active');
 assert.match(html, /beginMapScheduleYearEditing\(\);\n            const existing = document\.getElementById\('testDatesOverlay'\);/);
@@ -48,6 +48,7 @@ const badge = { style: { display: 'none' }, parts: {}, querySelector(selector) {
     return this.parts[selector];
 } };
 const context = {
+    mapToday: () => new Date(),
     document: {
         querySelectorAll: () => [],
         getElementById: id => id === 'mapScheduleYearBadge' ? badge : (openOverlays.has(id) ? {} : null),
@@ -116,13 +117,13 @@ const mapDates = [`${currentYear - 1}-12-01`, `${currentYear}-03-01`, `${current
 context.setMapSchedulePlanningYear(currentYear);
 assert.deepEqual(
     [...context.filterMapScheduleDatesForMapYear(mapDates)],
-    [`${currentYear - 1}-12-01`, `${currentYear}-03-01`],
-    'this year on the map counts past-due and this year dates, not future-year dates'
+    [`${currentYear}-03-01`],
+    'this year on the map excludes earlier and later years'
 );
 context.setMapSchedulePlanningYear(currentYear + 1);
 assert.deepEqual(
     [...context.filterMapScheduleDatesForMapYear(mapDates)],
-    [`${currentYear - 1}-12-01`, `${currentYear}-03-01`],
+    [`${currentYear}-03-01`],
     'choosing next year in Scheduling year keeps this year\'s scheduled markers on the map'
 );
 context.setMapSchedulePlanningYear(currentYear + 3);
@@ -146,13 +147,13 @@ assert.equal(context.isMapFutureYearView(), false);
 assert.equal(context.getMapSchedulePlanningYear(), currentYear);
 assert.deepEqual(
     [...context.filterMapScheduleDatesForMapYear(mapDates)],
-    [`${currentYear - 1}-12-01`, `${currentYear}-03-01`],
+    [`${currentYear}-03-01`],
     'leaving the 2027 map brings this year\'s markers back'
 );
 assert.deepEqual(
     [...context.filterMapScheduleDatesThroughThisYear(mapDates)],
-    [`${currentYear - 1}-12-01`, `${currentYear}-03-01`],
-    'No Test by June ignores future-year dates whatever the dropdown says'
+    [`${currentYear}-03-01`],
+    'No Test by June uses only the current year whatever the dropdown says'
 );
 
 context.setMapSchedulePlanningYear(currentYear);

@@ -14,7 +14,9 @@ assert.match(html, /Devices to review/);
 assert.match(html, /function renderMapDashboardReviewList/);
 assert.match(html, /<option value="completed-open-tests">Completed with open tests<\/option>/);
 assert.match(html, /<option value="month:REVIEW">REVIEW<\/option>/);
-assert.doesNotMatch(html, /<option value="review">/);
+const mapOptions = html.match(/<select[^>]+id="mapViewFilterSelect"[^>]*>[\s\S]*?<\/select>/);
+assert.ok(mapOptions);
+assert.doesNotMatch(mapOptions[0], /<option value="review">/);
 assert.ok(
     html.indexOf('id="mcpCompleted"') < html.indexOf('id="mcpReview"'),
     'Review sits with the completed settings, after Completed'
@@ -25,6 +27,7 @@ const end = html.indexOf('        function updateMapReviewPanel() {', start);
 assert.ok(start >= 0 && end > start, 'review helpers must exist');
 
 const source = `
+function mapToday(){return new Date(2026,11,30);}
 let completedStore = {};
 let groupStore = {};
 function getMapCompleted() { return completedStore; }

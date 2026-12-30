@@ -65,9 +65,9 @@ function getMostRecentDateFromDevice(deviceItem) {
     if (!device) return null;
     
     // Get all test dates
-    const cat1Date = device.cat1_latest_report_filed ? new Date(device.cat1_latest_report_filed) : null;
-    const cat5Date = device.cat5_latest_report_filed ? new Date(device.cat5_latest_report_filed) : null;
-    const pviDate = device.periodic_latest_inspection ? new Date(device.periodic_latest_inspection) : null;
+    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
+    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
+    const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
     
     // Find most recent date
     const dates = [cat1Date, cat5Date, pviDate].filter(date => date !== null && !isNaN(date.getTime()));
@@ -149,7 +149,7 @@ function applyAllFilters() {
     const deviceTypeSections = document.querySelectorAll('.device-type-section:not(.removed-devices)');
     
     deviceTypeSections.forEach(section => {
-        const container = section.querySelector('div > div:last-child');
+        const container = section.querySelector('.device-item')?.parentElement;
         if (!container) return;
         
         const items = Array.from(container.querySelectorAll('.device-item'));
@@ -302,15 +302,8 @@ function resetFilters() {
         statusDiv.style.display = 'none';
     }
     
-    // Show all devices
-    document.querySelectorAll('.device-item').forEach(item => {
-        item.style.display = '';
-    });
-    
-    // Show all sections
-    document.querySelectorAll('.device-type-section').forEach(section => {
-        section.style.display = '';
-    });
+    // Reapply the default sort as well as the visibility rules.
+    applyAllFilters();
 }
 
 // Override the existing functions when the page loads

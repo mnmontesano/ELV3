@@ -19,7 +19,7 @@ assert.doesNotMatch(html, /MAP_AVAILABILITY_TOOLTIP_MAX_ROWS = 8/);
 assert.match(html, /buildMapScheduledTestDatesTooltipHtml\(scheduleKey \|\| noteBin\)/);
 assert.match(
     html,
-    /attachMapTestingAvailabilityTooltip\(additionalMarker, additionalMarker\._mapMarkerMeta\.title, \{ readyDevices, notReadyDevices, completedDevices \}, new Date\(\)\.getFullYear\(\), location\.bin \? String\(location\.bin\) : '', location\.bin \? String\(location\.bin\) : getAdditionalLocationCompletionKey\(location\), getAdditionalLocationKindTooltipHtml\(location\)\)/
+    /attachMapTestingAvailabilityTooltip\(additionalMarker, additionalMarker\._mapMarkerMeta\.title, \{ readyDevices, notReadyDevices, completedDevices \}, calendarYear, location\.bin \? String\(location\.bin\) : '', location\.bin \? String\(location\.bin\) : getAdditionalLocationCompletionKey\(location\), getAdditionalLocationKindTooltipHtml\(location\)\)/
 );
 
 const schedules = {};
@@ -27,6 +27,7 @@ const notes = {};
 const aliases = {};
 const codes = {};
 const context = {
+    mapToday: () => new Date(),
     console,
     schedules,
     notes,
