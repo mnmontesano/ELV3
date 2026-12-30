@@ -51720,6 +51720,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
     #mapDashboardInfo .mdb-kpi:after {display:none}
     #mapDashboardInfo .mdb-kpis,#mapDashboardInfo .vpSummary {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+#vtPlan .vpIdentity {min-width:0;max-width:100%;overflow-wrap:anywhere}
+#vtPlan .vpIdentity .vpCode {display:inline-block;margin:2px 0 2px 7px;padding:2px 6px;background:#3889df26;border:1px solid #3889df66;border-radius:5px;font-size:12px;font-weight:700;vertical-align:middle;max-width:95%}
+#vtPlan .vpIdentity .vpAka {display:block;font-size:13px;margin-top:3px}
 #vtPlan .vpLine button.vpAddress {background:transparent;border:0;padding:0;text-align:left;color:inherit;font-size:16px;font-weight:700;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;cursor:pointer}
 #vtPlan .vpLine button.vpAddress:hover {color:var(--link-color,#398bdb)}
 @media(max-width:600px) {
@@ -51909,7 +51912,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         <button data-close aria-label="Close">✕</button>
     </header>
     <div class="vpTools">
-        <input type="search" placeholder="Address, BIN or device" aria-label="Search address, BIN or device">
+        <input type="search" placeholder="Address, AKA, code, BIN or device" aria-label="Search address, AKA, code, BIN or device">
         <select aria-label="Test type"><option value="">All tests</option><option value="pvi">PVI</option><option value="cat1">CAT 1</option><option value="cat5">CAT 5</option><option value="category">Category (unspecified)</option><option value="general">Unspecified</option></select>
         <select aria-label="Filing status"><option value="">All statuses</option><option value="review">Confirm date / type</option><option value="late">Overdue</option><option value="soon">Due in 7 days</option><option value="pending">Due later</option><option value="planned">Scheduled</option><option value="filed">Filed</option></select>
         <details class="vpDates" hidden>
@@ -52142,6 +52145,24 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
             }).join('')}</div>`;
     }
 
+    const addressInfo=new Map();
+    function plannerAddress(r) {
+        if (!addressInfo.has(r.bin)) {
+            const code=getMapAddressCode(r.bin);
+            const names=mapTextAliasNames(r.bin,getMapGroupForBin(r.bin)?.devices);
+            addressInfo.set(r.bin,{
+                html:(code?`<span class="vpCode">Code ${esc(code)}</span>`:'')+
+                    (names.length?`<small class="vpAka">AKA ${names.map(n=>esc(n)).join(' · ')}</small>`:''),
+                search:[code,...names].join(' ').toLowerCase()
+            });
+        }
+        return addressInfo.get(r.bin);
+    }
+    function matchesPlannerAddress(r,q) {
+        return !q || [r.address,r.bin,r.device,r.outstanding].join(' ').toLowerCase().includes(q)
+            || plannerAddress(r).search.includes(q);
+    }
+
     function row(r) {
         const projected=!r.confirmed;
         const remaining=r.left===0?'Due today':Math.abs(r.left)+' day'+(Math.abs(r.left)===1?'':'s')+(r.left<0?' overdue':' left');
@@ -52156,7 +52177,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
         const eventLabel=r.filingEvent?(projected?'Estimated filing deadline':'Filing due'):'Inspection';
         return `<article data-id="${r.id}" class="vpCard">
             ${mode==='calendar' && showDue?`<span class="${r.filingEvent?'vpEventDue':'vpEventTest'}">${eventLabel} · ${fmt(r.eventDate)}</span>`:''}
-            <div class="vpLine"><div><button type="button" class="vpAddress" data-map title="View on map">${esc(r.address)}</button>
+            <div class="vpLine"><div class="vpIdentity"><button type="button" class="vpAddress" data-map title="View on map">${esc(r.address)}</button>${plannerAddress(r).html}
             <small>${archive?'Archived · ':''}BIN ${esc(r.bin)} · ${r.filed?labels[r.kind]:label} · ${esc(r.device || 'Building')}</small></div>
             <b class="vpBadge vp-${r.state}">${timing}</b></div>
             <div class="vpFacts">
@@ -52191,7 +52212,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
     }
     let deviceDates=[];
     function dobCard(r) {
-        return `<article class="vpCard"><div class="vpLine"><button type="button" class="vpAddress" data-locate="${esc(r.bin || '')}">${esc(r.address)}</button>
+        return `<article class="vpCard"><div class="vpLine"><div class="vpIdentity"><button type="button" class="vpAddress" data-locate="${esc(r.bin || '')}">${esc(r.address)}</button>${plannerAddress(r).html}</div>
             <b>${esc(r.device)}</b></div>
             <div class="vpFacts"><div><small>CAT 1 filed</small><b>${r.cat1}</b></div>
             <div><small>CAT 5 filed</small><b>${r.cat5}</b></div>
@@ -52202,6 +52223,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
         if (reset) { limit=60; body.scrollTop=0; }
         const q=search.value.trim().toLowerCase();
         const cal=mode==='calendar';
+        addressInfo.clear();
         const dobView=!cal && tab==='dob';
         dates.hidden=cal || dobView;
         type.hidden=dobView;
@@ -52224,7 +52246,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
             return !!value && (!start || value>=start) && (!end || value<=end);
         }
         const matches=rows.filter(r=>withinRange(r) && (!type.value || type.value===r.kind)
-            && (r.address+' '+r.bin+' '+r.device+' '+(r.outstanding || '')).toLowerCase().includes(q));
+            && matchesPlannerAddress(r,q));
         const list=matches.filter(r=>cal || (tab==='archive'?isArchived(r):includeCleared || !isArchived(r)));
         const missed=list.filter(r=>r.state==='review' && r.left<0).length;
         const subset=list.filter(r=>(cal || tab==='all' || tab==='archive' || (tab==='filed')===(r.state==='filed'))
@@ -52248,7 +52270,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
             <button data-tab="dob" aria-pressed="${dobView}">DOB Dates</button>
             ${tab==='all'?scope('all','All',matches.length):''}</div>`;
         if (dobView) {
-            visible=deviceDates.filter(r=>(r.address+' '+r.bin+' '+r.device).toLowerCase().includes(q));
+            visible=deviceDates.filter(r=>matchesPlannerAddress(r,q));
             body.innerHTML=tabs+`<p>Latest MAP records · ${visible.length} devices</p>
                 <small>Dates reflect saved MAP data, including prior years. A dash means no date on record. PVI shows inspection day only.</small>`+
                 visible.slice(0,limit).map(dobCard).join('')+
