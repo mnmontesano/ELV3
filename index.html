@@ -1748,6 +1748,7 @@
                                     <option value="all">All deadlines</option>
                                     <option value="scheduled">Has Scheduled Test Date</option>
                                     <option value="unscheduled">No Scheduled Test Date</option>
+                                    <option value="completed">Completed</option>
                                 </select>
                                 <input type="text" id="deadlinesSearchInput" class="mcp-search-input" placeholder="🔍 Search by address, BIN, or date..."
                                        oninput="filterMcpBinRowList('deadlinesBuildingsList', this.value)">
@@ -14673,9 +14674,8 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
         }
 
         function mapDobDateIsInYear(value, year) {
-            if (!value) return false;
-            const parsed = new Date(value);
-            return !isNaN(parsed.getTime()) && parsed.getFullYear() === year;
+            const parsed = parseMapInspectionDate(value);
+            return !!parsed && parsed.getFullYear() === year;
         }
 
         function mapDobDeviceIsActiveForCompletion(device) {
@@ -18595,7 +18595,20 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function mapViewPassesHideScheduledCompletedFilter(view, bin, building) {
             const key = String(bin);
             const monthLabels = view.monthLabels || {};
-            if (mapViewHasScheduledDates(view, key, building) || mapViewIsCompleted(view, key, building)) return false;
+            if (mapViewHasScheduledDates(view, key, building)) return false;
+            const year = getMapDisplayedCalendarYear();
+            const group = view.lastBulkSearchResults?.binGroups?.[key] || getMapGroupForBin(key) || building;
+            const facts = getMapBuildingCompletionFacts(group, year, key);
+            const entry = mapViewGetCompletedEntry(view, key, building);
+            const saved = type => {
+                const dates = entry?.completedDates?.[type === 'PVI' ? 'pvi' : 'category'];
+                if (Array.isArray(dates) && dates.length && !dates.some(d => mapScheduleDateYear(d) === year)) return false;
+                return mapSavedEntryCoversTestForYear(entry, type, year);
+            };
+            if ((facts.categoryComplete || saved('Category')) && (facts.pviComplete || saved('PVI'))) return false;
+            // Undated legacy completions only apply to the active map.
+            if (!isMapFutureYearView() && entry && !entry.completedAt && !entry.timestamp && !entry.completedDates &&
+                ['Full','Legacy'].includes(mapViewGetCompletionType(view,key,building))) return false;
             if (activeMonthFilters.size > 0 && !activeMonthFilters.has(monthLabels[key])) return false;
             return true;
         }
@@ -31895,25 +31908,23 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 ? typeFilterEl.value
                 : 'all';
             const scheduleFilterEl = document.getElementById('deadlinesScheduleFilter');
-            const selectedSchedule = scheduleFilterEl && (scheduleFilterEl.value === 'scheduled' || scheduleFilterEl.value === 'unscheduled')
-                ? scheduleFilterEl.value
-                : 'all';
-            const allDeadlines = getMapDeadlines();
-            const bins = Object.keys(allDeadlines).filter(bin => {
-                const entries = getMapDeadlinesForBin(bin);
-                const matchesType = selectedType === 'all'
-                    ? entries.length > 0
-                    : entries.some(entry => entry.type === selectedType);
-                if (!matchesType) return false;
-                const hasScheduledTestDate = getMapDeadlineRelevantScheduleDates(bin).length > 0;
-                if (selectedSchedule === 'scheduled') return hasScheduledTestDate;
-                if (selectedSchedule === 'unscheduled') return !hasScheduledTestDate;
-                return true;
-            });
-            const totalDeadlines = bins.reduce((sum, bin) => {
-                const entries = getMapDeadlinesForBin(bin);
-                return sum + (selectedType === 'all' ? entries.length : entries.filter(entry => entry.type === selectedType).length);
-            }, 0);
+            const selectedSchedule = scheduleFilterEl && ['scheduled','unscheduled','completed'].includes(scheduleFilterEl.value)
+                ? scheduleFilterEl.value : 'all';
+            const today = formatLocalDateInputValue(mapToday());
+            const byBin = new Map();
+            let totalDeadlines = 0;
+            for (const bin of Object.keys(getMapDeadlines())) {
+                const entries = getMapDeadlinesForBin(bin)
+                    .filter(e => selectedType === 'all' || e.type === selectedType)
+                    .map(e => ({...e, schedule:getMapDeadlineScheduleStatus(bin,e,today)}))
+                    .filter(e => selectedSchedule === 'all' || e.schedule.status === selectedSchedule)
+                    .sort((a,b) => a.date.localeCompare(b.date));
+                if (entries.length) byBin.set(bin, entries);
+                totalDeadlines += entries.length;
+            }
+            const bins = [...byBin.keys()];
+            const needsDate = bin => byBin.get(bin).some(e => e.schedule.status === 'unscheduled');
+
             if (countEl) countEl.textContent = totalDeadlines;
 
             if (bins.length === 0) {
@@ -31922,42 +31933,33 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     ? `${typeLabel} with a scheduled test date`
                     : selectedSchedule === 'unscheduled'
                         ? `${typeLabel} without a scheduled test date`
-                        : typeLabel;
+                        : selectedSchedule === 'completed' ? `completed ${typeLabel}` : typeLabel;
                 listEl.innerHTML = `<div style="font-size:1em; color:var(--text-color); opacity:0.75; text-align:center; padding:14px 8px; line-height:1.45;">No ${scheduleLabel}</div>`;
                 if (typeof refreshMcpDetailBackTitle === 'function') refreshMcpDetailBackTitle();
                 return;
             }
 
             bins.sort((a, b) => {
-                const aHasSchedule = getMapDeadlineRelevantScheduleDates(a).length > 0;
-                const bHasSchedule = getMapDeadlineRelevantScheduleDates(b).length > 0;
-                // When showing all, list unscheduled deadline jobs first so they stand out.
-                if (selectedSchedule === 'all' && aHasSchedule !== bHasSchedule) {
-                    return aHasSchedule ? 1 : -1;
-                }
-                const aEntries = getMapDeadlinesForBin(a).filter(entry => selectedType === 'all' || entry.type === selectedType);
-                const bEntries = getMapDeadlinesForBin(b).filter(entry => selectedType === 'all' || entry.type === selectedType);
-                const aMin = aEntries.map(entry => entry.date).sort()[0] || '';
-                const bMin = bEntries.map(entry => entry.date).sort()[0] || '';
-                return aMin.localeCompare(bMin);
+                return Number(needsDate(b)) - Number(needsDate(a)) ||
+                    byBin.get(a)[0].date.localeCompare(byBin.get(b)[0].date);
+
             });
 
             listEl.innerHTML = bins.map(bin => {
                 const address = _addressOrBin(bin);
-                const entries = getMapDeadlinesForBin(bin)
-                    .filter(entry => selectedType === 'all' || entry.type === selectedType)
-                    .sort((a, b) => a.date.localeCompare(b.date));
-                const scheduleDates = getMapDeadlineRelevantScheduleDates(bin);
-                const hasScheduledTestDate = scheduleDates.length > 0;
-                const hasPast = entries.some(entry => getMapDeadlineDueState(entry.date).isPast);
+                const entries = byBin.get(bin);
+                const hasScheduledTestDate = entries.some(e => e.schedule.isScheduled);
+                const hasPast = entries.some(e => !e.schedule.completedDate && getMapDeadlineDueState(e.date).isPast);
+
                 const headerBg = hasPast ? 'rgba(255,107,107,0.08)' : 'rgba(230,126,34,0.08)';
                 const headerBorder = hasPast ? 'rgba(255,107,107,0.3)' : 'rgba(230,126,34,0.28)';
                 const headerIconColor = hasPast ? '#ff6b6b' : '#e67e22';
-                const scheduleBadge = hasScheduledTestDate
-                    ? `<span style="flex-shrink:0; font-size:0.72em; font-weight:700; padding:2px 6px; border-radius:999px; background:rgba(26,115,232,0.12); color:#1a73e8; border:1px solid rgba(26,115,232,0.28);" title="${scheduleDates.length} scheduled test date${scheduleDates.length !== 1 ? 's' : ''}">Scheduled</span>`
-                    : `<span style="flex-shrink:0; font-size:0.72em; font-weight:700; padding:2px 6px; border-radius:999px; background:rgba(230,126,34,0.12); color:#e67e22; border:1px solid rgba(230,126,34,0.28);">No schedule</span>`;
+
                 const dateRows = entries.map(entry => {
-                    const due = getMapDeadlineDueState(entry.date);
+                    const done = entry.schedule.completedDate;
+                    const due = done ? {color:'#21875b'} : getMapDeadlineDueState(entry.date);
+                    const status = done ? (entry.schedule.isAfterDeadline ? 'Completed late' : 'Completed') + ' · ' + done
+                        : entry.schedule.isScheduled ? 'Scheduled · ' + entry.schedule.scheduledDate : 'No test date';
                     const display = formatMapDeadlineDateDisplay(entry.date);
                     const typeLabel = getMapDeadlineTypeLabel(entry.type);
                     const typeColor = entry.type === 'pvi' ? '#1a73e8' : '#9b59b6';
@@ -31978,10 +31980,11 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                             ${badge}
                             ${!due.isPast ? removeBtn : ''}
                         </div>
+                        <strong style="font-size:0.85em;color:${done ? '#21875b' : entry.schedule.isScheduled ? '#3282cf' : '#dc7420'}">${escapeMapSuggestionHtml(status)}</strong>
                         ${due.isPast ? `<div style="display:flex; align-items:center; gap:4px;">${confirmBtn}${removeBtn}</div>` : ''}
                     </div>`;
                 }).join('');
-                const scheduleFilterText = hasScheduledTestDate ? 'scheduled has schedule' : 'unscheduled no schedule';
+                const scheduleFilterText = entries.map(e => e.schedule.status + ' ' + (e.schedule.completedDate || e.schedule.scheduledDate)).join(' ');
                 const datesForFilter = `${entries.map(entry => `${entry.date} ${entry.type === 'category' ? 'category cat' : 'pvi'} deadline`).join(' ')} ${scheduleFilterText}`.replace(/"/g, '&quot;');
                 const addrForData = String(address || '').replace(/"/g, '&quot;');
                 const displayAddress = address && String(address) !== String(bin)
@@ -31993,7 +31996,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         <span style="font-size:1.02em; font-weight:750; line-height:1.3; color:var(--text-color); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; text-decoration:underline dotted;" title="Click to view on map" onclick="flyToMapBuilding('${bin}')">
                             ${displayAddress}
                         </span>
-                        ${scheduleBadge}
+
                         <span style="font-size:0.88em; opacity:0.78; font-weight:650; flex-shrink:0;">${entries.length} deadline${entries.length !== 1 ? 's' : ''}</span>
                     </div>
                     <div style="padding:9px; background:var(--input-bg);">
@@ -32084,7 +32087,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
 
             Object.keys(deadlines).forEach(bin => {
                 getMapDeadlineEntries(deadlines[bin]).forEach(entry => {
-                    if (entry.date && entry.date <= todayKey) {
+                    if (entry.date && entry.date <= todayKey && !mapDeadlineCompletionKey(bin, entry)) {
                         ensureItem(bin).alerts.push({
                             kind: 'overdue-deadline',
                             date: entry.date,
@@ -37775,28 +37778,24 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             flyToMapBuilding(bin, { temporarilyShowHidden: true });
         }
 
-        // Unspecified (legacy) schedule dates count toward either deadline type.
-        // Past schedule dates still count — otherwise missed deadlines with an
-        // on-time (but already past) schedule incorrectly show "NO TEST DATE".
-        // A date scheduled for a later year than every deadline on the building does not meet one.
-        function getMapDeadlineRelevantScheduleDates(bin) {
-            const deadlineYears = getMapDeadlinesForBin(bin).map(entry => mapScheduleDateYear(entry.date));
-            const limit = Math.max(getMapInspectionCalendarYear(mapToday()), ...deadlineYears);
-            return mapScheduleDatesThroughYear(getTestDatesForBin(bin), limit);
+        // Dashboard and Testing Deadlines use one status per test type and inspection year.
+        function mapDeadlineCompletionKey(bin, entry) {
+            const year = mapScheduleDateYear(entry.date);
+            const completed = getMapTestCompletionDateForYear(bin, entry.type, year);
+            if (!completed || completed.getFullYear() !== year) return '';
+            const key = formatLocalDateInputValue(completed);
+            return key <= formatLocalDateInputValue(mapToday()) ? key : '';
         }
 
+
         function getMapDeadlineScheduleStatus(bin, deadline, todayKey) {
-            const deadlineYear = Number(String(deadline && deadline.date || '').slice(0, 4));
+            const deadlineYear = mapScheduleDateYear(deadline.date);
+            const completedDate = mapDeadlineCompletionKey(bin, deadline);
+            if (completedDate) return {status:'completed', completedDate, isScheduled:false,
+                scheduledDate:'', isAfterDeadline:completedDate > deadline.date};
             const dates = getMapTypedScheduleRows(bin)
-                .filter(row => row.type === deadline.type || row.type === 'general')
-                .map(row => row.date)
-                .filter(date => {
-                    // A date already planned for a later year is that year's inspection.
-                    // It does not meet, or run late for, an earlier year's deadline.
-                    const year = Number(String(date || '').slice(0, 4));
-                    return !Number.isInteger(deadlineYear) || deadlineYear <= 0 || year <= deadlineYear;
-                })
-                .sort();
+                .filter(row => row.type === deadline.type && mapScheduleDateYear(row.date) === deadlineYear)
+                .map(row => row.date).sort();
             const onTime = dates.filter(date => date <= deadline.date);
             const upcomingOnTime = todayKey
                 ? onTime.filter(date => date >= todayKey)
@@ -37805,6 +37804,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             // (including past-due schedules); otherwise the earliest late date.
             const scheduledDate = upcomingOnTime[0] || onTime[onTime.length - 1] || dates[0] || '';
             return {
+                status: scheduledDate ? 'scheduled' : 'unscheduled',
                 isScheduled: !!scheduledDate,
                 scheduledDate,
                 isAfterDeadline: !!scheduledDate && scheduledDate > deadline.date
@@ -37890,9 +37890,11 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             Object.keys(getMapDeadlines()).forEach(bin => {
                 const address = getMapBuildingAddressForBin(bin) || `BIN ${bin}`;
                 getMapDeadlinesForBin(bin).forEach(deadline => {
-                    const state = getMapDeadlineDueState(deadline.date);
-                    if (state.isMissed) stats.missedDeadlineCount++;
-                    const schedule = getMapDeadlineScheduleStatus(bin, deadline, todayKey);
+                const schedule = getMapDeadlineScheduleStatus(bin, deadline, todayKey);
+                const state = schedule.completedDate ? {isMissed:false, color:'#21875b'} : getMapDeadlineDueState(deadline.date);
+                if (state.isMissed) stats.missedDeadlineCount++;
+
+
                     stats.deadlines.push({ bin, address, type: deadline.type, date: deadline.date, state, schedule });
                 });
             });
@@ -37949,6 +37951,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         function renderMapDashboardDeadlineScheduleBadge(entry) {
             const schedule = entry.schedule || {};
+            if (schedule.completedDate) return `<span class="mdb-badge" style="background:#21875b;">${schedule.isAfterDeadline ? 'Completed late' : 'Completed'} · ${escapeMapSuggestionHtml(schedule.completedDate)}</span>`;
             if (!schedule.isScheduled) {
                 return '<span class="mdb-badge" style="background:#dc3545;" title="No test date is scheduled for this deadline">NO TEST DATE</span>';
             }
@@ -37962,13 +37965,13 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (!deadlines.length) return '<div class="mdb-empty">No testing deadlines set</div>';
             const orderForDisplay = entries => entries.filter(entry => entry.state.isMissed)
                 .concat(entries.filter(entry => !entry.state.isMissed).slice(0, 25));
-            const unscheduled = deadlines.filter(entry => !entry.schedule.isScheduled);
+            const unscheduled = deadlines.filter(entry => entry.schedule.status === 'unscheduled');
             const scheduled = deadlines.filter(entry => entry.schedule.isScheduled);
             const group = (label, color, entries, emptyText) => `
                 <div class="mdb-group-title" style="color:${color};">${label} (${entries.length})</div>
-                ${renderMapDashboardRows(orderForDisplay(entries), emptyText, entry => entry.state.color, renderMapDashboardDeadlineScheduleBadge)}`;
-            return group('⚠️ No test date scheduled', '#dc3545', unscheduled, 'Every deadline has a test date scheduled')
-                + group('📅 Test date scheduled', '#27ae60', scheduled, 'No deadlines have a test date scheduled yet');
+                ${renderMapDashboardRows(entries[0]?.schedule.completedDate ? entries : orderForDisplay(entries), emptyText, entry => entry.state.color, renderMapDashboardDeadlineScheduleBadge)}`;
+            return group('⚠️ No test date scheduled', '#dc3545', unscheduled, 'No outstanding deadlines need a test date')
+                + group('📅 Test date scheduled', '#27ae60', scheduled, 'No deadlines have a test date scheduled yet') + group('Completed', '#21875b', deadlines.filter(entry => entry.schedule.completedDate), 'No completed deadlines');
         }
 
         function renderMapDashboardReviewList(rows) {
@@ -38052,7 +38055,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             }).join('');
 
             const missedDeadlines = stats.deadlines.filter(entry => entry.state.isMissed);
-            const unscheduledDeadlineCount = stats.deadlines.filter(entry => !entry.schedule.isScheduled).length;
+            const unscheduledDeadlineCount = stats.deadlines.filter(entry => entry.schedule.status === 'unscheduled').length;
+            const completedDeadlineCount = stats.deadlines.filter(entry => entry.schedule.completedDate).length;
 
             content.innerHTML = `
                 <div class="mdb-kpis">${kpis}</div>
@@ -38087,7 +38091,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         <div class="mdb-list">${renderMapDashboardRows(stats.pastDue, 'No past-due scheduled tests', () => '#ff6b6b')}</div>
                     </div>
                     <div class="mdb-card">
-                        <div class="mdb-card-title">Testing Deadlines <small>${missedDeadlines.length} missed · ${stats.deadlines.length - missedDeadlines.length} open · ${unscheduledDeadlineCount} not scheduled</small></div>
+                        <div class="mdb-card-title">Testing Deadlines <small>${missedDeadlines.length} missed · ${stats.deadlines.length - missedDeadlines.length - completedDeadlineCount} open · ${completedDeadlineCount} completed · ${unscheduledDeadlineCount} not scheduled</small></div>
                         <div class="mdb-list mdb-deadline-list">${renderMapDashboardDeadlineGroups(stats.deadlines)}</div>
                     </div>
                     <div class="mdb-card">
