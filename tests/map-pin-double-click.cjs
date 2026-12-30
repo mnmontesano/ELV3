@@ -1,0 +1,25 @@
+const html=require('node:fs').readFileSync('index.html','utf8');
+const start=html.indexOf('function attachMapMarkerPopupClickHandler(marker)');
+const code=html.slice(start,html.indexOf('function toggleMapNoteEditor',start));
+const run=new Function('check',code+`
+let mapSelectMode=false, overlap=false, reports=0, details=0, stopped=0, chooser=0;
+const handlers={}, timers=new Set(), setTimeout=f=>{timers.add(f);return f},clearTimeout=f=>timers.delete(f);
+const flush=()=>{for(const f of timers)f();timers.clear()};
+const L={DomEvent:{stop:()=>stopped++}},window={L},trackMapDetailsMarker=()=>{};
+const openMapMarkerPopup=()=>details++,handleOverlappingMapMarkerClick=()=>chooser++;
+const getOverlappingVisibleMapMarkers=()=>overlap?[1,2]:[1];
+const marker={on:(name,fn)=>handlers[name]=fn,_openDeviceReport:()=>reports++};
+attachMapMarkerPopupClickHandler(marker);
+const click={originalEvent:{detail:1}},dbl={originalEvent:{detail:2}};
+handlers.click(click);handlers.click(dbl);handlers.dblclick(dbl);flush();
+check(reports===1&&details===0&&stopped===1,'double-click opens only report');
+handlers.click(click);flush();check(details===1,'single click');
+handlers.click(click);handlers.remove();flush();check(details===1,'cancel removed pins');
+mapSelectMode=true;handlers.click(click);handlers.dblclick(dbl);flush();
+check(reports===1&&details===1,'selection preserved');
+mapSelectMode=false;overlap=true;handlers.click(click);handlers.dblclick(dbl);
+check(chooser===1&&reports===1,'overlap chooser');
+overlap=false;handlers.click({originalEvent:{detail:0}});check(details===2,'keyboard details');
+`);
+run((ok,label)=>{if(!ok)throw Error(label)});
+if(!html.includes('marker._openDeviceReport = () => showDeviceDetailModal(building.bin)')||!html.includes('additionalMarker._openDeviceReport = () => showAdditionalLocationDeviceReport('))throw Error('Missing report bindings');
