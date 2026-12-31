@@ -21,6 +21,7 @@ function load(names,indent=8) {
         vm.runInContext(html.slice(i,end+indent+2),c);
     }
 }
+load('mapYearRoster mapRosterId mapCategoryCreditYear preserveMapJanuaryCredit',0);
 load('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice parseMapInspectionDate mapDobDeviceIsActiveForCompletion getMapBuildingCompletionFacts getMapDeviceReportTestInfo mapDobGroupHasCurrentYearCompletion autoCompleteMapBuildingsFromDobData reconcileMapScheduledDatesWithDob');
 load('getMapCompleted setMapCompleted normalizeMapCompletedTestType normalizeMapCompletedDatesRecord normalizeMapScheduleRecord normalizeMapScheduleType getMapScheduleDates normalizeMapDateList getMapLatestCompletedDate hasMapCompletedDates mergeMapCompletedDates saveMapCompletedEntry getMapCompletedTestLabel clearScheduledDatesForCompletion mapScheduleDatesThroughYear mapScheduleDatesAfterYear mapScheduleDateYear getMapCompletionDateLanes');
 load('getUnscheduledMapJobRecords selectUnscheduledMapJobs mapJobRetiredBeforeView isRemovedFromMapJob filterMapScheduleDatesForMapYear getTestDatesForBin mapViewGetCompletedEntry mapAnnualTestCoverage getMapSavedTestCompletionForYear mapBuildingCountsCompletedOnDisplayedMap');
@@ -58,7 +59,7 @@ assert.deepEqual(Array.from(c.mapTestDates[bin].pvi),['2026-11-21','2026-12-31',
 load('autoCompleteMapBuildingsFromDobUpdate updateMapViewDobInfo collectMapDobDeviceRefs isDobDataLikelyIncomplete mergeDobDeviceRecord normalizeDobDateValue');
 let stamps=0,release;
 Object.assign(c,{
-    historicalMapYear:0,collectMonitoredMapDobBinTargets:()=>[],getMapDeadlines:()=>({}),updateDobInfoButtonState:noop,
+    historicalMapYear:0,checkInspectionYear:noop,collectMonitoredMapDobBinTargets:()=>[],getMapDeadlines:()=>({}),updateDobInfoButtonState:noop,
     fetchCurrentDobDeviceRecords:()=>new Promise(r=>release=r),DOB_INCOMPLETE_DATA_MIN_DEVICES:20,
     DOB_INCOMPLETE_DATA_MISSING_SHARE:0.5,mapPlanner:{filingSnapshot:noop,syncDob:()=>[]},
     recordMapDobCompletionConfirmations:()=>[],setMapDobInfoUpdatedAt:()=>stamps++,setTimeout,

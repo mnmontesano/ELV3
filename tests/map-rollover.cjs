@@ -85,6 +85,49 @@ delete v.lastBulkSearchResults.binGroups[1234567];
 check(!collect('2027-01-02').some(r=>r.bin==='1234567'),'removed building must stay out of current reminders');
 check(old.completed[1234567],'removal preserves historical evidence');
 v.lastBulkSearchResults.binGroups[1234567]=former;
+// One DOB report must resolve only one cycle, including after saving and reopening.
+const archivedBypass=old.cat1Bypasses[key];
+delete old.cat1Bypasses[key];
+const liveDevice=former.devices[0];
+const archiveCount=()=>inspectionArchiveRows(old,2026,{1234567:former}).find(r=>r.name.includes('1234567')).progress['CAT 1'].done;
+for (const stamp of ['2027-01-02','2027-01-10','2027-01-11']) {
+    liveDevice.cat1_latest_report_filed=stamp;
+    const prior=stamp<='2027-01-10';
+    const rows=collect(stamp).filter(r=>r.d==='2026-12-20');
+    check(rows.length===1 && (rows[0].filed===stamp)===prior,'tracker filing window '+stamp);
+    check(getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1===!prior,'one CAT 1 cycle '+stamp);
+    check(archiveCount()===Number(prior),'archive and tracker agree '+stamp);
+}
+liveDevice.cat1_latest_report_filed='2027-01-02';
+records={1234567:[{d:'2027-01-01',lane:'category',kind:'cat1',device:'1P1',filed:''}]};
+check(!collect('2027-01-02').find(r=>r.d==='2027-01-01').dob,'January reminder must stay open');
+records={};
+const reread=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(v))));
+check(mapCategoryCreditYear(parseMapInspectionDate('2027-01-02'),'cat1','1234567','1P1',reread.inspectionHistory)===2026,'credit after save');
+preserveMapJanuaryCredit('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
+liveDevice.cat1_latest_report_filed='2027-06-10';
+check(archiveCount()===1 && collect('2027-06-11').find(r=>r.d==='2026-12-20').filed==='2027-01-02','January evidence survives a newer DOB report');
+check(getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1,'new report counts for active year');
+delete old.januaryCredits;
+liveDevice.cat1_latest_report_filed='2027-01-02';
+const originalGroup=old.lastBulkSearchResults.binGroups[1234567];
+delete old.lastBulkSearchResults.binGroups[1234567];
+const additional={bin:'1234567',devices:[...originalGroup.devices,{device_number:'1P9'}]};
+old.additionalLocations.push(additional);
+check(!collect('2027-01-02').find(r=>r.d==='2026-12-20').dob,'missing archived device blocks building');
+additional.devices.pop();
+check(collect('2027-01-02').find(r=>r.d==='2026-12-20').dob && archiveCount()===1,'additional location filing');
+old.additionalLocations.pop();
+old.lastBulkSearchResults.binGroups[1234567]=originalGroup;
+const archivedDevice=originalGroup.devices[0];
+archivedDevice.cat5_latest_report_filed='2021-08-01';
+liveDevice.cat5_latest_report_filed='2027-01-02';
+const credited=getMapDeviceReportTestInfo(liveDevice,2027,'1234567');
+check(!credited.hasCat5 && credited.nextCat5DueYear===2031,'CAT 5 five-year cycle follows inspection');
+check(inspectionArchiveRows(old,2026,{1234567:former}).find(r=>r.name.includes('1234567')).progress['CAT 5'].done===1,'CAT 5 in archive');
+liveDevice.cat5_latest_report_filed=archivedDevice.cat5_latest_report_filed='2022-01-01';
+delete liveDevice.cat1_latest_report_filed;
+old.cat1Bypasses[key]=archivedBypass;
 const filing=collect('2027-01-02').find(r=>r.d==='2026-12-20');
 check(filing && filing.confirmed && filing.due==='2027-01-10' && !filing.filed,'open December filing');
 records={1234567:[{d:'2026-12-20',lane:'category',kind:'cat1',device:'1P1',filed:'2027-01-02'}]};
@@ -155,3 +198,26 @@ openMapYearShortcut();
 check(action==='history2027','partial archive report');
 `)();
 console.log('Year toolbar checks passed');
+
+// Exercise the real midnight callback, including a delayed duplicate focus event.
+Function('Date','structuredClone',src+'\n'+fn('checkInspectionYear')+'\n'+fn('scheduleInspectionMidnight')+'\n'+`
+let calls=0,wake,delay;
+const window={lastBulkSearchResults:{binGroups:{1234567:{devices:[{device_number:'1P1'}]}}}};
+const setTimeout=(fn,ms)=>{wake=fn;delay=ms};
+const buildMapViewExportPayload=()=>({view:{inspectionYear:mapInspectionYear,inspectionHistory:mapInspectionHistory,
+ lastBulkSearchResults:window.lastBulkSearchResults,additionalLocations:[],completed:{1234567:{completionType:'Full',completedDates:{pvi:['2026-12-01']}}},
+ testDates:{1234567:{category:['2027-06-01']}},notes:{1234567:'old'},notesByYear:{2027:{1234567:'new'}}}});
+let active;
+function restoreMapViewState(view){
+ calls++;partitionInspectionYear(view,mapToday().getFullYear());active=view;
+ mapInspectionYear=view.inspectionYear;mapInspectionHistory=view.inspectionHistory;
+}
+scheduleInspectionMidnight();
+if(delay!==1000)throw Error('incorrect wake time '+delay);
+Date.january=true;
+wake();checkInspectionYear();
+if(calls!==1 || active.inspectionYear!==2027 || active.completed[1234567] || active.notes[1234567]!=='new' ||
+ active.testDates[1234567].category[0]!=='2027-06-01' || !hasInspectionMap(mapInspectionHistory[2026]) ||
+ inspectionMapCopy(mapInspectionHistory[2026],2026).notes[1234567]!=='old') throw Error('midnight transition');
+`)(class Clock extends Date {constructor(...args){super(...(args.length?args:Clock.january?[2027,0,1]:[2026,11,31,23,59,59]))}},structuredClone);
+console.log('Midnight transition passed');
