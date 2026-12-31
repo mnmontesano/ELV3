@@ -73,7 +73,7 @@ check(!mapBypassApplies(old.cat1Bypasses[key],2027) && mapBypassApplies(old.pviB
 check(!mapDobDeviceCat5DueForSelectedYear(d,2026,'1234567'),'CAT 5 prior year');
 check(!Object.keys(v.completed).length && Object.keys(old.completed).length===3,'reset');
 check(getMapScheduleDates(v.testDates[1234567]).join()==='2027-01-20,2027-05-01,2028-01-20','future schedule');
-check(v.notes[1234567]==='Call ahead','carry notes');
+check(!v.notes[1234567] && v.notesByYear[2026][1234567]==='Call ahead','archive notes without copying into active year');
 v.notes[1234567]='new';
 check(old.notes[1234567]==='Call ahead','notes isolated');
 check(v.pviBypasses[key] && !v.cat1Bypasses[key] && old.cat1Bypasses[key],'bypass');
@@ -146,6 +146,22 @@ check(inspectionArchiveRows(mapInspectionHistory[2026],2026,{1234567:former}).fi
 mapInspectionHistory=previousHistory;
 delete old.dobCredits;
 liveDevice.cat1_latest_report_filed='2027-01-02';
+
+// Reload legacy mistakes twice. Never overwrite the archive or promote future results.
+const legacyDates = structuredClone(v);
+legacyDates.testDates[1234567].pvi.push('2026-10-01');
+legacyDates.completed[1234568]={completionType:'PVI',completedDates:{pvi:['2028-01-02']}};
+let imported = legacyDates;
+for(let pass=0; pass<2; pass++) {
+    imported=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(imported))));
+    partitionInspectionYear(imported,2027);
+    const prior=imported.inspectionHistory[2026];
+    check(prior.testDates[1234567].pvi.includes('2026-05-01') &&
+        prior.testDates[1234567].pvi.filter(d=>d==='2026-10-01').length===1,'recover older date once');
+    check(!imported.completed[1234568] && imported.recoveredCompletions.length===1 &&
+        imported.recoveredCompletions[0].entry.completedDates.pvi[0]==='2028-01-02','recover future completion separately');
+    check(imported.testDates[1234567].pvi.includes('2028-01-20'),'future appointment retained');
+}
 
 // Round-trip active, future, and frozen notes. Reject unrelated unreadable fields before saving.
 const noteTest=sanitizeMapViewForExport(structuredClone(v));
