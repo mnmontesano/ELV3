@@ -230,3 +230,20 @@ toggle();
 assert.equal(note(),'');
 displayYear=2026;
 assert.equal(note(),'original');
+
+// A table edit in a future year must never make a prior annual waiver permanent.
+vm.runInContext(sliceBetween('        function commitMapTableDeviceManualRow(', '        function commitMapTablePlanningRow('),context);
+displayYear=2027;
+const edit=(enabled,value)=>context.commitMapTableDeviceManualRow({
+    bin:'1000001', device:device(), manualChangedFields:new Set(['pviBypassed','pviBypassNote']),
+    manualValues:{pviBypassed:enabled,pviBypassNote:value}
+});
+edit(true,'Table note');
+assert.equal(note(),'Table note');
+displayYear=2028;
+assert.equal(note(),'');
+displayYear=2027;
+edit(false,'Table note');
+assert.equal(note(),'');
+displayYear=2026;
+assert.equal(note(),'original');

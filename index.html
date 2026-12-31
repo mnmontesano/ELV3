@@ -9932,6 +9932,10 @@
                     v.violation_status?.toUpperCase() === 'ACTIVE' ||
                     v.violation_status?.toUpperCase() === 'OPEN');
                 device.machine_type = deviceInfoData?.machine_type || '';
+                if (window.lastBulkSearchResults?.binGroups !== session.binGroups) {
+                    showMapNotification('These results are from a different MAP. Run the lookup again.', '#b45309');
+                    return;
+                }
                 session.binGroups[bin].devices.push(device);
 
                 const textarea = document.getElementById(session.textareaId);
@@ -9979,6 +9983,31 @@
         }
 
         // Add these new functions to your script section
+        function resetMapForNewLookup() {
+            mapInspectionHistory = {};
+            mapInspectionYear = mapToday().getFullYear();
+            inspectionFileId = currentMapViewFileHandle = mapFileVersion = currentMapViewFileName = null;
+            mapFutureYearView = mapScheduleYearToRestore = null;
+            mapMonthLabels = {};
+            activeMonthFilters.clear();
+            mapBuildingsData = [];
+            mapAdditionalLocations = [];
+            mapFavorites = {}; mapHidden = {}; mapCompleted = {}; mapHold = {}; mapInProcess = {};
+            mapTestDates = {}; mapDeadlines = {}; mapDeviceMonitors = {};
+            mapAddressCodes = {}; mapAddressAliases = []; mapActivityLog = [];
+            mapNoTestYetDisregarded = {}; mapNoTestByJuneDisregarded = {};
+            mapNotes = {}; mapNotesByYear = {}; mapNotesYear = mapInspectionYear;
+            window.pendingDobNewDeviceCandidates = {};
+            pendingMissingDeviceRecords = {}; lastMapMissingDeviceImport = null;
+            mapPlanner.load({}, []);
+            mapInbox.load({});
+            resetMapSelectMode(true);
+            setMapSchedulePlanningYear(mapInspectionYear, {silent:true});
+            updateMapFutureYearControls();
+            resetMapTestBypassesForNewSearch();
+            setMapDobInfoUpdatedAt(null);
+        }
+
         async function lookupBulkDevices(opts) {
             opts = opts || {};
             const textarea = document.getElementById(opts.textareaId || 'bulkDeviceNumbers');
@@ -9996,6 +10025,9 @@
                 return;
             }
 
+            if (window.lastBulkSearchResults?.binGroups &&
+                !confirm('Start a new lookup and replace the current MAP? Save your current MAP first to keep unsaved changes.')) return;
+            const originalMap = window.lastBulkSearchResults;
             // Create progress indicator HTML
             resultDiv.innerHTML = `
                 <div id="bulkProgressContainer" style="padding: 20px; background: var(--input-bg); border-radius: 8px; border: 1px solid var(--input-border);">
@@ -10162,6 +10194,7 @@
                     permitCache: {}
                 };
                 window.bulkLookupSessions[session.resultDivId] = session;
+                if (window.lastBulkSearchResults !== originalMap) return;
                 await renderBulkLookupResults(session, { isNewSearch: true });
             } catch (error) {
                 resultDiv.innerHTML = renderDobLookupErrorHtml(error);
@@ -10171,6 +10204,8 @@
 
         async function renderBulkLookupResults(session, renderOpts) {
             renderOpts = renderOpts || {};
+            const lookupMap = window.lastBulkSearchResults;
+            if (!renderOpts.isNewSearch && lookupMap?.binGroups !== session.binGroups) return;
             const resultDiv = document.getElementById(session.resultDivId);
             const binGroups = session.binGroups;
             const notFound = session.notFound;
@@ -11495,6 +11530,7 @@
                     </div>
                 `;
                 
+                if (window.lastBulkSearchResults !== lookupMap) return;
                 resultDiv.innerHTML = html;
 
                 // Store the results for CSV export
@@ -11502,11 +11538,7 @@
                     binGroups: binGroups,
                     notFound: notFound
                 };
-                if (renderOpts.isNewSearch) {
-mapInspectionHistory = {}; mapInspectionYear = mapToday().getFullYear(); inspectionFileId = null; currentMapViewFileHandle = null; mapFileVersion = null; currentMapViewFileName = null;
-                    resetMapTestBypassesForNewSearch();
-                    setMapDobInfoUpdatedAt(null);
-                }
+                if (renderOpts.isNewSearch) resetMapForNewLookup();
 
                 // Show the export button and map button if we have results
                 document.getElementById(session.exportBtnId).style.display = 'block';
@@ -13741,6 +13773,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
             const failedBins = [];
             const list = Array.isArray(binTargets) ? binTargets : [];
             const candidateStore = {};
+            const candidateMap = window.lastBulkSearchResults;
 
             let scannedBins = 0;
             await runWithLimitedConcurrency(list, DOB_BIN_SCAN_CONCURRENCY, async (binTarget) => {
@@ -13796,6 +13829,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
                 if (row && row.key) candidateStore[row.key] = row;
             });
 
+            if (candidateMap !== window.lastBulkSearchResults) return {candidates:[], failedBins:[]};
             window.pendingDobNewDeviceCandidates = candidateStore;
             return { candidates, failedBins };
         }
@@ -14913,17 +14947,36 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const binGroups = window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups
                 ? window.lastBulkSearchResults.binGroups
                 : {};
-            const completed = getMapCompleted();
             const currentYear = mapToday().getFullYear();
             const source = sourceLabel || 'DOB Device Data';
             const autoCompleted = [];
             Array.from(candidateBins || []).forEach(bin => {
+                // saveMapCompletedEntry can replace the completion store on each iteration.
+                const completed = getMapCompleted();
                 const group = binGroups[bin];
                 reconcileMapScheduledDatesWithDob(bin);
-                if (!mapDobGroupHasCurrentYearCompletion(group, currentYear, bin)) return;
+                if (!mapDobGroupHasCurrentYearCompletion(group, currentYear, bin)) {
+                    const prior = completed[bin];
+                    if (prior && /^DOB/i.test(prior.source || '')) {
+                        // Return any captured appointments to the schedule before removing an automatic mark.
+                        const stored = normalizeMapScheduleRecord(prior.scheduledDates);
+                        const active = normalizeMapScheduleRecord(mapTestDates[bin]);
+                        for (const lane of ['pvi','category','general']) {
+                            active[lane] = normalizeMapDateList([...active[lane], ...stored[lane]]);
+                        }
+                        if (getMapScheduleDates(active).length) mapTestDates[bin] = active;
+                        delete completed[bin];
+                        reconcileMapScheduledDatesWithDob(bin);
+                    } else if (prior?.scopeBeforeDob) {
+                        prior.completionType = prior.testType = prior.scopeBeforeDob;
+                        delete prior.scopeBeforeDob;
+                    }
+                    return;
+                }
                 const testType = 'Full';
                 if (completed[bin]) {
                     if (normalizeMapCompletedTestType(completed[bin].testType) !== testType) {
+                        completed[bin].scopeBeforeDob = completed[bin].completionType || completed[bin].testType;
                         completed[bin].completionType = testType;
                         completed[bin].testType = testType;
                         completed[bin].status = 'Completed';
@@ -15539,6 +15592,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 return;
             }
 
+            const updateMap = window.lastBulkSearchResults;
+            const stillActive = () => window.lastBulkSearchResults === updateMap;
             const refs = collectMapDobDeviceRefs();
             if (refs.length === 0) {
                 showMapNotification('No saved devices found to update', '#ff9800');
@@ -15578,6 +15633,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     completedSteps = done;
                     reportProgress('Updating');
                 });
+                if (!stillActive()) return;
                 completedSteps = uniqueDeviceNumbers.length;
                 const answeredCount = uniqueDeviceNumbers.length - unavailableDevices.length;
                 const notFoundCount = failed.length;
@@ -15615,6 +15671,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         completedSteps = uniqueDeviceNumbers.length + done;
                         reportProgress('Radar check');
                     });
+                    if (!stillActive()) return;
                     monitoredNewDevices = discovery.candidates || [];
                     (discovery.failedBins || []).forEach(bin => {
                         if (!failed.includes(`BIN ${bin}`)) failed.push(`BIN ${bin}`);
@@ -15627,13 +15684,16 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 // Recheck all reports even if the DOB response contained no date changes.
                 const filingChanges = mapPlanner.syncDob(filingBefore);
 
-                if (!incompleteData && (!serviceUnavailable || Object.keys(freshByDevice).length > 0)) {
+                const received = Object.keys(freshByDevice).length;
+                const completeRefresh = received === uniqueDeviceNumbers.length && !failed.length && !serviceUnavailable;
+                if (completeRefresh) {
                     setMapDobInfoUpdatedAt(Date.now());
                 }
                 updateDobInfoButtonState(true, 'Refreshing map...', 100);
                 // Yield so the button label can paint before the synchronous map rebuild.
                 await new Promise(resolve => setTimeout(resolve, 0));
 
+                if (!stillActive()) return;
                 let refreshFailed = false;
                 let deadlinesMetRows = [];
                 try {
@@ -15688,13 +15748,14 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             ? ` 📡 ${monitoredNewDevices.length} new device${monitoredNewDevices.length !== 1 ? 's' : ''} on monitored buildings.`
                             : (monitoredTargets.length > 0 ? ' No new devices on monitored buildings.' : '');
                         showMapNotification(
-                            `DOB update complete: ${dateUpdates} test date update${dateUpdates !== 1 ? 's' : ''}. Filing Tracker checked against MAP.${monitorText}${autoCompleteText}${deadlinesMetText}${confirmationText}${saveHint}`,
-                            dateUpdates > 0 || monitoredNewDevices.length > 0 || autoCompletedRows.length > 0 || confirmationRows.length > 0 || deadlinesMetRows.length > 0 ? '#27ae60' : '#17a2b8'
+                            `${completeRefresh ? 'DOB update complete' : 'Incomplete DOB update (' + received + '/' + uniqueDeviceNumbers.length + ' devices). Last full refresh unchanged'}: ${dateUpdates} test date update${dateUpdates !== 1 ? 's' : ''}. Filing Tracker checked against MAP.${monitorText}${autoCompleteText}${deadlinesMetText}${confirmationText}${saveHint}`,
+                            completeRefresh ? '#27ae60' : '#c77700'
                         );
                     }
                 }
-                setTimeout(() => showDobInfoUpdateChangesModal(changeRows, failed, autoCompletedRows, monitoredNewDevices, confirmationRows, deadlinesMetRows, unavailableDevices.length, incompleteData, filingChanges), 150);
+                setTimeout(() => stillActive() && showDobInfoUpdateChangesModal(changeRows, failed, autoCompletedRows, monitoredNewDevices, confirmationRows, deadlinesMetRows, unavailableDevices.length, incompleteData, filingChanges), 150);
             } catch (error) {
+                if (!stillActive()) return;
                 console.error('DOB Info Update failed:', error);
                 showMapNotification(
                     isDobServiceUnavailableError(error)
@@ -15948,8 +16009,17 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const changed = row.manualChangedFields;
             const applyBypass = (kind, bypassedField, noteField) => {
                 if (!changed.has(bypassedField) && !changed.has(noteField)) return;
+                const year = getMapDisplayedCalendarYear();
+                const saved = getMapDeviceTestBypass(kind, row.bin, deviceNumber);
+                const current = mapBypassForYear(saved, year);
+                if (!row.manualValues[bypassedField]) {
+                    if (current) clearMapDeviceTestBypass(kind, row.bin, deviceNumber);
+                    return;
+                }
+                // A table edit cannot silently widen a bypass to every year.
                 setMapDeviceTestBypass(kind, row.bin, deviceNumber, {
-                    bypassed: !!row.manualValues[bypassedField],
+                    bypassed: true,
+                    annualYear: current ? current.annualYear || null : year,
                     note: row.manualValues[noteField] || ''
                 });
             };
@@ -16090,9 +16160,9 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const devices = Array.isArray(groupRow.group.devices) ? groupRow.group.devices : [];
                 devices.forEach((device, deviceIndex) => {
                     const normalizedDevice = device && typeof device === 'object' ? device : {};
-                    const cat5BypassEntry = getMapDeviceCat5Bypass(groupRow.bin, normalizedDevice.device_number);
-                    const cat1BypassEntry = getMapDeviceCat1Bypass(groupRow.bin, normalizedDevice.device_number);
-                    const pviBypassEntry = getMapDevicePviBypass(groupRow.bin, normalizedDevice.device_number);
+                    const cat5BypassEntry = mapBypassForYear(getMapDeviceCat5Bypass(groupRow.bin, normalizedDevice.device_number), getMapDisplayedCalendarYear());
+                    const cat1BypassEntry = mapBypassForYear(getMapDeviceCat1Bypass(groupRow.bin, normalizedDevice.device_number), getMapDisplayedCalendarYear());
+                    const pviBypassEntry = mapBypassForYear(getMapDevicePviBypass(groupRow.bin, normalizedDevice.device_number), getMapDisplayedCalendarYear());
                     const bypassNote = entry => entry && entry.note ? String(entry.note) : '';
                     const deviceRow = {
                         bin: groupRow.bin,
@@ -17394,6 +17464,16 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 parsedEdits.push({ sheet, row, rowIndex: edit.rowIndex, column, value: parsed.value });
             }
 
+            for (const edit of parsedEdits) {
+                if (edit.sheet.id !== 'devices' || !edit.column.id.startsWith('manual:')) continue;
+                const kind = edit.column.id.slice(7).split('_')[0];
+                const field = kind + 'Bypassed';
+                const enabled = parsedEdits.find(e => e.row === edit.row && e.column.id === 'manual:' + kind + '_bypassed');
+                if (edit.column.id.endsWith('_note') && !edit.row.manualValues[field] && !enabled?.value && edit.value) {
+                    setMapTableStatus(modal, 'Enable the bypass before adding a note. New table bypasses apply to ' + getMapDisplayedCalendarYear() + ' only.', '#ff9800');
+                    return false;
+                }
+            }
             const proposedCompletionRows = new Map();
             parsedEdits.forEach(edit => {
                 if (edit.sheet.id !== 'planning' || !['completionType', 'completionDate'].includes(edit.column.field)) return;
@@ -18660,7 +18740,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         }
 
         function mapAnnualTestCoverage(bin, year, group, entry, facts = getMapBuildingCompletionFacts(group, year, bin)) {
-            const saved = type => getMapSavedTestCompletionForYear(bin, type, year, entry || null).isComplete;
+            const saved = type => !/^DOB/i.test(entry?.source || '') &&
+                getMapSavedTestCompletionForYear(bin, type, year, entry || null).isComplete;
             const pvi = facts.pviComplete || saved('PVI');
             const category = facts.categoryComplete || saved('Category');
             return {pvi, category, general: pvi && category};
@@ -20072,6 +20153,7 @@ if (rolled) {
     const cat5 = document.getElementById('mapCategory5YearSelect');
     if (cat5) cat5.value = String(mapInspectionYear);
 }
+            window.pendingDobNewDeviceCandidates = {};
             window.lastBulkSearchResults = view.lastBulkSearchResults || null;
             setMapFavorites(view.favorites || {});
             setMapHidden(view.hidden || {});
@@ -23502,6 +23584,7 @@ if (rolled) announceInspectionRollover(view,previous);
                 ...(markedCompletedAt ? { markedCompletedAt } : {}),
                 status: 'Completed'
             };
+            if (!/^DOB/i.test(source)) delete entry.scopeBeforeDob;
             if (hasMapCompletedDates(completedDates)) entry.completedDates = completedDates;
             else delete entry.completedDates;
             completed[bin] = entry;
@@ -23596,6 +23679,7 @@ if (rolled) announceInspectionRollover(view,previous);
                 updateMapControlsPanel();
                 return;
             }
+            delete completed[bin].scopeBeforeDob;
             completed[bin].completionType = completionType;
             completed[bin].testType = completionType;
             completed[bin].source = completed[bin].source || 'Manual';
@@ -31397,7 +31481,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
 
                 // Only prompt keep/replace when buildings already have upcoming (today/future) dates.
                 const conflicts = current.map(item => {
-                    const upcomingDates = getUpcomingTestDatesForBin(item.bin, type);
+                    const upcomingDates = getUpcomingTestDatesForBin(item.bin, type).filter(d => mapScheduleDateYear(d) === mapScheduleDateYear(dateStr));
                     const otherDates = upcomingDates.filter(date => date !== dateStr);
                     if (!otherDates.length) return null;
                     return {
@@ -31430,22 +31514,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         skippedDob += 1;
                         return;
                     }
-                    const upcomingDates = getUpcomingTestDatesForBin(item.bin, type);
+                    const upcomingDates = getUpcomingTestDatesForBin(item.bin, type).filter(d => mapScheduleDateYear(d) === mapScheduleDateYear(dateStr));
                     const otherUpcomingDates = upcomingDates.filter(date => date !== dateStr);
-                    if (conflictMode === 'replace' && otherUpcomingDates.length) {
-                        clearMapScheduledDatesForBinType(item.bin, type, {
-                            quiet: true,
-                            address: item.address
-                        });
-                        replaced += 1;
-                        addMapActivity('Replaced scheduled dates', {
-                            type: 'Schedule',
-                            bin: item.bin,
-                            address: item.address,
-                            date: dateStr,
-                            details: `${label} · bulk select replace · cleared ${otherUpcomingDates.join(', ')}`
-                        });
-                    }
                     const validation = validateMapScheduledTestDate(item.bin, type, dateStr, { bypassEligibility });
                     if (!validation.valid) {
                         failures.push(`${item.address}: ${validation.message}`);
@@ -31457,7 +31527,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         return;
                     }
                     const bypassUsed = !!(bypassEligibility && (readinessWarning || validation.bypassed));
-                    if (addTestDateForBin(item.bin, dateStr, {
+                    const inserted = addTestDateForBin(item.bin, dateStr, {
                         type,
                         address: item.address,
                         bypassEligibility,
@@ -31465,11 +31535,23 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         source: bypassUsed
                             ? (conflictMode === 'replace' ? 'Bulk select replace · scheduling restriction override' : 'Bulk select · scheduling restriction override')
                             : (conflictMode === 'replace' ? 'Bulk select replace' : 'Bulk select')
-                    })) {
-                        added += 1;
-                    } else {
-                        alreadyScheduled += 1;
+                    });
+                    if (!inserted && !getTestDatesForBin(item.bin, type).includes(dateStr)) {
+                        failures.push(item.address + ': the new date could not be saved');
+                        return;
                     }
+                    if (conflictMode === 'replace' && otherUpcomingDates.length) {
+                        const record = normalizeMapScheduleRecord(mapTestDates[item.bin]);
+                        record[type] = record[type].filter(d => !otherUpcomingDates.includes(d));
+                        mapTestDates[item.bin] = record;
+                        replaced++;
+                        addMapActivity('Replaced scheduled dates', {
+                            type:'Schedule', bin:item.bin, address:item.address, date:dateStr,
+                            details:label + ' · replaced ' + otherUpcomingDates.join(', ')
+                        });
+                        scheduleMapLiveTableRefresh();
+                    } else if (inserted) added++;
+                    else alreadyScheduled++;
                 });
 
                 refreshMapAfterBulkChange();
@@ -43685,6 +43767,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
         // Add these new functions to your script section
         async function quickLookupBulkDevices() {
+            const lookupMap = window.lastBulkSearchResults;
+            if (lookupMap?.binGroups && !confirm('Replace the current MAP? Save first to keep unsaved changes.')) return;
             const textarea = document.getElementById('quickBulkDeviceNumbers');
             const resultDiv = document.getElementById('quickBulkResult');
             
@@ -43843,6 +43927,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     </div>
                 `;
                 
+                if (window.lastBulkSearchResults !== lookupMap) return;
                 resultDiv.innerHTML = html;
 
                 // Store the results for CSV export
@@ -43850,7 +43935,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     binGroups: binGroups,
                     notFound: notFound
                 };
-                resetMapTestBypassesForNewSearch();
+                resetMapForNewLookup();
 
                 // Show the export button if we have results
                 document.getElementById('exportButton').style.display = 'block';
@@ -52212,6 +52297,8 @@ const mapPlanner = (() => {
         }
         for (const [bin,tests] of byBin) {
             const current=getMapGroupForBin(bin)?.devices;
+            // The archive defines the job roster. A later DOB refresh can supply a missing date.
+            const liveById=new Map((current || []).map(d=>[deviceId(d.device_number),d]));
             const facts=new Map();
             for (const r of tests) {
                 if (r.filed) continue;
@@ -52241,14 +52328,17 @@ const mapPlanner = (() => {
                     }
                     for (const kind of kinds) {
                         const field={pvi:'periodic_latest_inspection',cat1:'cat1_latest_report_filed',cat5:'cat5_latest_report_filed'}[kind];
-                        const raw=String(device[field] || '').trim();
-                        const parsed=parseMapInspectionDate(raw);
-                        const stamp=/^\d{4}-/.test(raw) ? raw.slice(0,10) : parsed ? formatLocalDateInputValue(parsed) : '';
-                        // MAP tracks annual requirements by device, not by appointment.
-                        // A reschedule or duplicate report must not consume the DOB date.
-                        const sameYear=stamp.slice(0,4)===r.d.slice(0,4);
-                        const yearEndFiling=kind!=='pvi' && stamp>=r.d && stamp<=r.due;
-                        const accepted=!!(id && valid(stamp) && stamp<=date && (sameYear || yearEndFiling));
+                        const evidenceDate = source => {
+                            const raw=String(source?.[field] || '').trim();
+                            const parsed=parseMapInspectionDate(raw);
+                            const value=/^\d{4}-/.test(raw) ? raw.slice(0,10) : parsed ? formatLocalDateInputValue(parsed) : '';
+                            if (!id || !valid(value) || value>date) return '';
+                            const sameYear=value.slice(0,4)===r.d.slice(0,4);
+                            const yearEndFiling=kind!=='pvi' && value>=r.d && value<=r.due;
+                            return sameYear || yearEndFiling ? value : '';
+                        };
+                        const stamp=evidenceDate(device) || (snapshot ? evidenceDate(liveById.get(id)) : '');
+                        const accepted=!!stamp;
                         if (accepted) matched.push(stamp);
                         else missing.push({device:id,kind});
                         if (r.dobEvidence) r.dobEvidence.push({id,kind,stamp:accepted?stamp:''});

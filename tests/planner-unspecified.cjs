@@ -51,3 +51,12 @@ check(run([mkDevice('TEST-A',{cat1_latest_report_filed:''})],mkRow('pvi')).state
 check(run([mkDevice('TEST-A',{periodic_latest_inspection:''})],mkRow('category')).state==='filed','typed Category still resolves independently');
 check(run([mkDevice('TEST-A',{cat1_latest_report_filed:'2027-01-01'})]).state==='review','future filing is not counted');
 console.log('Unspecified DOB filing regression checks passed');
+
+const frozen={2025:{lastBulkSearchResults:{binGroups:{3418263:{devices:[mkDevice('TEST-A',{cat1_latest_report_filed:''})]}}}}};
+const december=()=>mkRow('cat1',{d:'2025-12-20',due:'2026-01-10'});
+const updated=stamp=>[mkDevice('TEST-A',{cat1_latest_report_filed:stamp})];
+check(run(updated('2026-01-02'),december(),frozen).filed==='2026-01-02','January filing within window');
+check(run(updated('2025-12-24'),december(),frozen).filed==='2025-12-24','December filing received later');
+check(run(updated('2026-05-01'),december(),frozen).state==='review','unrelated new cycle');
+check(run([mkDevice('TEST-B',{cat1_latest_report_filed:'2026-01-02'})],december(),frozen).state==='review','wrong device');
+check(!frozen[2025].lastBulkSearchResults.binGroups[3418263].devices[0].cat1_latest_report_filed,'archive unchanged');

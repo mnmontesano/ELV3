@@ -1,0 +1,89 @@
+// Run with node tests/map-data-integrity.cjs. All data are synthetic.
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const html = require('node:fs').readFileSync('index.html','utf8');
+const bin='1234567', noop=()=>{}, today=()=>new Date(2026,11,30);
+const group={address:'Example',devices:[{device_number:'1P1',device_status:'ACTIVE',periodic_latest_inspection:'2026-12-02',cat1_latest_report_filed:'2026-01-02'}]};
+const c=vm.createContext({
+    console,Date:class extends Date{static now(){return today().getTime()}},
+    window:{lastBulkSearchResults:{binGroups:{[bin]:group}}},mapToday:today,getMapDisplayedCalendarYear:()=>2026,
+    isMapFutureYearView:()=>false,getMapDeviceTestBypass:()=>null,mapBypassApplies:()=>false,findMapBinForDevice:()=>bin,
+    getMapGroupForBin:()=>group,mapTestDates:{},mapCompleted:{},addMapActivity:noop,scheduleMapLiveTableRefresh:noop,
+    getMapHold:()=>({}),getMapAddressAliasNamesForBin:()=>[],getMapUnscheduledJobsFilter:()=>'either',
+    mapBuildingsData:[],getAdditionalLocations:()=>[],mapInspectionHistory:{},getMapBuildingAddressForBin:()=>group.address,
+    MAP_COMPLETED_TEST_OPTIONS:[],document:{getElementById:()=>null},confirm:()=>true,showMapNotification:noop
+});
+function load(names,indent=8) {
+    for(const n of names.split(' ')){
+        const i=html.search(new RegExp('^ {'+indent+'}(async )?function '+n+'\\(','m'));
+        assert.ok(i>=0,n);
+        const end=html.indexOf('\n'+' '.repeat(indent)+'}',i);
+        vm.runInContext(html.slice(i,end+indent+2),c);
+    }
+}
+load('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice parseMapInspectionDate mapDobDeviceIsActiveForCompletion getMapBuildingCompletionFacts getMapDeviceReportTestInfo mapDobGroupHasCurrentYearCompletion autoCompleteMapBuildingsFromDobData reconcileMapScheduledDatesWithDob');
+load('getMapCompleted setMapCompleted normalizeMapCompletedTestType normalizeMapCompletedDatesRecord normalizeMapScheduleRecord normalizeMapScheduleType getMapScheduleDates normalizeMapDateList getMapLatestCompletedDate hasMapCompletedDates mergeMapCompletedDates saveMapCompletedEntry getMapCompletedTestLabel clearScheduledDatesForCompletion mapScheduleDatesThroughYear mapScheduleDatesAfterYear mapScheduleDateYear getMapCompletionDateLanes');
+load('getUnscheduledMapJobRecords selectUnscheduledMapJobs mapJobRetiredBeforeView isRemovedFromMapJob filterMapScheduleDatesForMapYear getTestDatesForBin mapViewGetCompletedEntry mapAnnualTestCoverage getMapSavedTestCompletionForYear mapBuildingCountsCompletedOnDisplayedMap');
+const reconcile=()=>c.autoCompleteMapBuildingsFromDobData([bin]);
+reconcile();
+assert.equal(c.mapCompleted[bin].completionType,'Full');
+group.devices.push({device_number:'1P2',device_status:'ACTIVE'});
+reconcile();
+assert.equal(c.mapBuildingCountsCompletedOnDisplayedMap(bin),false);
+assert.equal(c.getUnscheduledMapJobRecords().length,1);
+c.mapCompleted[bin]={completionType:'PVI',testType:'PVI',source:'Manual',completedDates:{pvi:['2026-12-02']}};
+reconcile();
+assert.equal(c.mapCompleted[bin].testType,'PVI');
+
+load('getUpcomingTestDatesForBin isMapScheduleDateUpcoming formatLocalDateInputValue addTestDateForBin');
+load('applyBulkTestDate',12);
+const original=['2026-11-21','2026-12-31','2027-02-01','2028-02-01'];
+c.mapTestDates[bin]={pvi:original};
+Object.assign(c,{
+    document:{getElementById:id=>id==='mapBulkPviDate'?{value:'2027-01-15'}:null},
+    getMapSelectedBuildingSummaries:()=>[{bin,address:'Test'}],followMapScheduleDateYear:noop,
+    mapScheduleYearMismatchMessage:()=>'',mapDobHasCompletedTestDate:()=>false,
+    validateMapScheduledTestDate:()=>({valid:true}),getMapScheduledReadinessWarning:()=>({message:'91 days'}),
+    refreshMapAfterBulkChange:noop
+});
+c.applyBulkTestDate('pvi','replace');
+assert.deepEqual(Array.from(c.mapTestDates[bin].pvi),original);
+c.getMapScheduledReadinessWarning=()=>null;
+c.applyBulkTestDate('pvi','replace');
+assert.deepEqual(Array.from(c.mapTestDates[bin].pvi),['2026-11-21','2026-12-31','2027-01-15','2028-02-01']);
+
+load('autoCompleteMapBuildingsFromDobUpdate updateMapViewDobInfo collectMapDobDeviceRefs isDobDataLikelyIncomplete mergeDobDeviceRecord normalizeDobDateValue');
+let stamps=0,release;
+Object.assign(c,{
+    historicalMapYear:0,collectMonitoredMapDobBinTargets:()=>[],getMapDeadlines:()=>({}),updateDobInfoButtonState:noop,
+    fetchCurrentDobDeviceRecords:()=>new Promise(r=>release=r),DOB_INCOMPLETE_DATA_MIN_DEVICES:20,
+    DOB_INCOMPLETE_DATA_MISSING_SHARE:0.5,mapPlanner:{filingSnapshot:noop,syncDob:()=>[]},
+    recordMapDobCompletionConfirmations:()=>[],setMapDobInfoUpdatedAt:()=>stamps++,setTimeout,
+    showDobInfoUpdateChangesModal:noop,updateMapControlsPanel:noop,refreshMapViewAfterDobInfoUpdate:noop,currentMapViewFileHandle:null
+});
+async function refresh(){
+    const response={freshByDevice:{},failed:['1P1','1P2'],unavailableDevices:[],serviceUnavailable:false};
+    let work=c.updateMapViewDobInfo();
+    release(response);
+    await work;
+    assert.equal(stamps,0);
+    work=c.updateMapViewDobInfo();
+    const other={device_number:'1P2'};
+    c.window.lastBulkSearchResults={binGroups:{[bin]:{devices:[other]}}};
+    const good={...response,freshByDevice:{'1P2':{periodic_latest_inspection:'2026-07-01'}},failed:[]};
+    release(good);
+    await work;
+    assert.equal(stamps,0);
+    assert.equal(other.periodic_latest_inspection,undefined);
+    assert.equal(group.devices[1].periodic_latest_inspection,undefined);
+    work=c.updateMapViewDobInfo(); release(good); await work;
+    assert.equal(stamps,1);
+    assert.equal(other.periodic_latest_inspection,'2026-07-01');
+    load('resetMapForNewLookup');
+    Object.assign(c,{activeMonthFilters:new Set(),mapInbox:{load:noop},mapPlanner:{load:(data)=>c.loaded=data},
+        resetMapSelectMode:noop,setMapSchedulePlanningYear:noop,updateMapFutureYearControls:noop,
+        resetMapTestBypassesForNewSearch:noop,mapNotes:{[bin]:'Old note'}});
+    c.resetMapForNewLookup();
+    for(const value of [c.mapTestDates,c.mapCompleted,c.mapNotes,c.loaded]) assert.equal(Object.keys(value).length,0);
+}
+refresh().then(()=>console.log('MAP integrity checks passed')).catch(e=>{console.error(e);process.exitCode=1});
