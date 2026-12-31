@@ -149,6 +149,7 @@ liveDevice.cat1_latest_report_filed='2027-01-02';
 
 // Reload legacy mistakes twice. Never overwrite the archive or promote future results.
 const legacyDates = structuredClone(v);
+legacyDates.dobScheduleHistory={1234567:{category:["2027-03-03"]}};
 legacyDates.testDates[1234567].pvi.push('2026-10-01');
 legacyDates.completed[1234568]={completionType:'PVI',completedDates:{pvi:['2028-01-02']}};
 let imported = legacyDates;
@@ -156,6 +157,7 @@ for(let pass=0; pass<2; pass++) {
     imported=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(imported))));
     partitionInspectionYear(imported,2027);
     const prior=imported.inspectionHistory[2026];
+    check(inspectionArchiveRows(imported,2027).find(r=>r.name.includes("1234567")).appointments.includes("CATEGORY 2027-03-03"),"DOB appointment survives reload");
     check(prior.testDates[1234567].pvi.includes('2026-05-01') &&
         prior.testDates[1234567].pvi.filter(d=>d==='2026-10-01').length===1,'recover older date once');
     check(!imported.completed[1234568] && imported.recoveredCompletions.length===1 &&
