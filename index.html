@@ -17766,8 +17766,8 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function mapTextStatusLines(bin, building) {
             const lines = [];
             const key = String(bin || '');
-            const completed = key && typeof getMapCompleted === 'function' ? getMapCompleted()[key] : null;
-            if (completed || (building && building.isCompleted)) {
+            const completed = key && mapBuildingCountsCompletedOnDisplayedMap(key) ? getMapCompleted()[key] : null;
+            if (completed || (!isMapFutureYearView() && building && building.isCompleted)) {
                 const type = completed
                     ? (completed.completionType || completed.testType)
                     : building.completionType;
@@ -17788,7 +17788,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function mapTextScheduleLines(bin) {
             if (!bin || typeof getMapTypedScheduleRows !== 'function') return [];
             return getMapTypedScheduleRows(bin)
-                .filter(row => row && row.date)
+                .filter(row => row && row.date && mapScheduleDateYear(row.date) === getMapDisplayedCalendarYear())
                 .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.type || '').localeCompare(String(b.type || '')))
                 .map(row => ({
                     label: typeof mapAvailabilityScheduleTypeLabel === 'function' ? mapAvailabilityScheduleTypeLabel(row.type) : String(row.type || 'SCHEDULED'),
@@ -17848,7 +17848,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 completedDevices: mapTextDeviceRows(building.completedDevices, 'completed'),
                 allRequiredTestsCompletedForYear: !!building.allRequiredTestsCompletedForYear,
                 calendarYear: building.calendarYear || '',
-                note: typeof getMapNote === 'function' ? String(getMapNote(bin) || '').trim() : '',
+                note: typeof getMapDisplayedNote === 'function' ? String(getMapDisplayedNote(bin) || '').trim() : '',
                 code: typeof getMapAddressCode === 'function' ? String(getMapAddressCode(bin) || '').trim() : '',
                 latitude: Number(building.latitude),
                 longitude: Number(building.longitude)
@@ -17883,7 +17883,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 completedDevices: mapTextDeviceRows(snapshot.completedDevices, 'completed'),
                 allRequiredTestsCompletedForYear: !!snapshot.allRequiredTestsCompletedForYear,
                 calendarYear: snapshot.calendarYear || '',
-                note: key && typeof getMapNote === 'function' ? String(getMapNote(key) || '').trim() : '',
+                note: key && typeof getMapDisplayedNote === 'function' ? String(getMapDisplayedNote(key) || '').trim() : '',
                 code: key && typeof getMapAddressCode === 'function' ? String(getMapAddressCode(key) || '').trim() : '',
                 latitude: Number(location.latitude),
                 longitude: Number(location.longitude)
@@ -30887,8 +30887,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     ? escapeMapSuggestionHtml(shownDevices.join(', ') + (extraDevices ? ` +${extraDevices}` : ''))
                     : '';
                 const deviceCount = Number(summary.deviceCount) || 0;
-                const completedEntry = completed[bin] || null;
-                const isCompleted = !!(completedEntry || (building && building.isCompleted));
+                const completedEntry = mapBuildingCountsCompletedOnDisplayedMap(bin) ? completed[bin] : null;
+                const isCompleted = !!(completedEntry || (!isMapFutureYearView() && building && building.isCompleted));
                 const completionType = isCompleted
                     ? (normalizeMapCompletedTestType((completedEntry && (completedEntry.completionType || completedEntry.testType)) || (building && building.completionType)) || 'Legacy')
                     : '';
@@ -30913,7 +30913,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 if (month) chips.push(`<span class="map-select-info-chip" style="background:#17a2b8;">${escapeMapSuggestionHtml(month)}</span>`);
 
                 const lines = [];
-                const schedule = getMapBulkSchedulePreviewText(bin);
+                const schedule = getMapBulkSchedulePreviewText(bin, getMapDisplayedCalendarYear());
                 if (schedule) lines.push(`<div class="map-select-info-line">${escapeMapSuggestionHtml(schedule)}</div>`);
                 if (completedEntry) {
                     const completedDates = formatMapCompletedDatesSummary(completedEntry.completedDates);
@@ -30929,7 +30929,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     if (violationCount) counts.push(`${violationCount} violation${violationCount === 1 ? '' : 's'}`);
                     if (counts.length) lines.push(`<div class="map-select-info-line">${escapeMapSuggestionHtml(counts.join(' · '))}</div>`);
                 }
-                const note = String(getMapNote(bin) || '').trim();
+                const note = String(getMapDisplayedNote(bin) || '').trim();
                 const noteHtml = note ? `<div class="map-select-info-note">${escapeMapSuggestionHtml(note)}</div>` : '';
                 const safeBin = escapeMapSuggestionHtml(bin);
                 return `<article class="map-select-info-card" data-bin="${safeBin}">
@@ -31137,10 +31137,12 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 .join('; ');
         }
 
-        function getMapBulkSchedulePreviewText(bin) {
-            const cat = getTestDatesForBin(bin, 'category');
-            const pvi = getTestDatesForBin(bin, 'pvi');
-            const general = getTestDatesForBin(bin, 'general');
+        function getMapBulkSchedulePreviewText(bin, year) {
+            // The bulk editor shows all years so users can inspect upcoming bookings.
+            const dates = type => getTestDatesForBin(bin, type).filter(date => !year || mapScheduleDateYear(date) === year);
+            const cat = dates('category');
+            const pvi = dates('pvi');
+            const general = dates('general');
             const parts = [];
             if (cat.length) parts.push('CAT ' + formatMapScheduleDatesForDisplay(cat));
             if (pvi.length) parts.push('PVI ' + formatMapScheduleDatesForDisplay(pvi));

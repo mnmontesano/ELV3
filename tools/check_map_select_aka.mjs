@@ -86,14 +86,17 @@ function getMapBuildingAddressForBin() { return ''; }
 function getMapFavorites() { return {}; }
 function getMapInProcess() { return {}; }
 function getMapHold() { return {}; }
-function getMapCompleted() { return {}; }
+function getMapCompleted() { return {1000001:{completionType:'Full'}}; }
 function normalizeMapCompletedTestType() { return ''; }
 function getMapCompletionColor() { return '#6c757d'; }
 function getMapCompletedTestLabel() { return ''; }
 function getMonthLabel() { return ''; }
 function getMapBulkSchedulePreviewText() { return ''; }
 function formatMapCompletedDatesSummary() { return ''; }
-function getMapNote() { return ''; }
+function getMapDisplayedNote() { return 'Next year note'; }
+function getMapDisplayedCalendarYear() { return 2027; }
+function isMapFutureYearView() { return true; }
+function mapBuildingCountsCompletedOnDisplayedMap() { return false; }
 ` + sliceBetween('function escapeMapSuggestionHtml(value)', 'function escapeCsvCell(value)')
   + sliceBetween('function normalizeMapAliasDeviceNumber(value)', 'function unionMapAliasDevices(current, extra)')
   + sliceBetween('function getMapSelectInfoDeviceNumbers(summary, building)', 'function pruneMapBuildingSelection()')
@@ -166,6 +169,8 @@ assert.equal(JSON.stringify(summaries.find(item => item.bin === '1000002').alias
 context.renderMapSelectInfoPanel();
 const panelHtml = elements.mapSelectInfoList.innerHTML;
 assert.match(panelHtml, /Also known as/);
+assert.match(panelHtml, /Next year note/);
+assert.equal((panelHtml.match(/Not completed/g) || []).length,2);
 assert.match(panelHtml, /The Plaza &lt;East&gt;/);
 assert.equal((panelHtml.match(/Also known as/g) || []).length, 1);
 assert.equal(elements.mapSelectInfoPanel.classList.contains('map-select-info-visible'), true);

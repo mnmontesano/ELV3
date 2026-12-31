@@ -31,8 +31,8 @@ assert.match(render, /requestMapResizeAfterControlsChange/);
 assert.match(render, /getMapSelectedBuildingSummaries\(\)/);
 assert.match(render, /focusMapSelectedBuilding\('/);
 assert.match(render, /toggleMapBuildingSelection\('/);
-assert.match(render, /getMapBulkSchedulePreviewText\(bin\)/);
-assert.match(render, /getMapNote\(bin\)/);
+assert.match(render, /getMapBulkSchedulePreviewText\(bin, getMapDisplayedCalendarYear\(\)\)/);
+assert.match(render, /getMapDisplayedNote\(bin\)/);
 assert.match(render, /Not completed/);
 
 const focusStart = html.indexOf('function focusMapSelectedBuilding(bin) {');

@@ -116,7 +116,11 @@ const context = {
         longitude: -74.03
     }],
     getMonthLabel: bin => months[bin] || '',
-    getMapNote: bin => notes[bin] || '',
+    getMapDisplayedCalendarYear: () => 2026,
+    mapScheduleDateYear: d => Number(d.slice(0,4)),
+    isMapFutureYearView: () => false,
+    mapBuildingCountsCompletedOnDisplayedMap: bin => bin === '2000002',
+    getMapDisplayedNote: bin => notes[bin] || '',
     getMapCompleted: () => ({ '2000002': { completionType: 'Full' } }),
     getMapInProcess: () => ({}),
     getMapHold: () => ({}),
@@ -298,4 +302,16 @@ const parsed = new Function(html.slice(
 ));
 assert.equal(typeof parsed, 'function');
 
+
+context.isMapFutureYearView = () => true;
+context.getMapDisplayedCalendarYear = () => 2027;
+context.getMapDisplayedNote = () => 'For 2027';
+context.mapBuildingCountsCompletedOnDisplayedMap = () => false;
+schedules['2000002'].push({ type:'category', date:'2027-04-03' });
+const preview = context.collectMapTextViewEntries();
+assert.equal(preview[0].note,'For 2027');
+assert.equal(context.buildMapTextViewAdditionalEntry({bin:'2000002'}, null).note,'For 2027');
+assert.equal(context.mapTextStatusLines('2000002',{isCompleted:true}).includes('PVI and Category completed'),false);
+assert.equal(context.mapTextScheduleLines('2000002').length,1);
+assert.match(context.mapTextScheduleLines('2000002')[0].display,/2027/);
 console.log('map text view checks passed');
