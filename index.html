@@ -9996,7 +9996,7 @@
             mapBuildingsData = [];
             mapAdditionalLocations = [];
             mapFavorites = {}; mapHidden = {}; mapCompleted = {}; mapHold = {}; mapInProcess = {};
-            mapTestDates = {}; mapDeadlines = {}; mapDeviceMonitors = {};
+            mapTestDates = {}; mapDobScheduleHistory = {}; mapDeadlines = {}; mapDeviceMonitors = {};
             mapAddressCodes = {}; mapAddressAliases = []; mapActivityLog = [];
             mapNoTestYetDisregarded = {}; mapNoTestByJuneDisregarded = {};
             mapNotes = {}; mapNotesByYear = {}; mapNotesYear = mapInspectionYear;
@@ -11620,6 +11620,8 @@
         let mapInProcess = {};
         let mapHold = {};
         let mapTestDates = {};
+        // Retired appointments stay in Inspection years, separate from evidence of testing.
+        let mapDobScheduleHistory = {};
         let mapDeadlines = {};
         let mapNotes = {}; // notes for mapNotesYear, the calendar year they were written for
         let mapNotesYear = mapToday().getFullYear();
@@ -11731,6 +11733,7 @@ function partitionInspectionYear(view, current) {
         delete view.notesByYear[current];
         view.notesYear = current;
         // In Process and On Hold are ongoing building statuses.
+        view.dobScheduleHistory = {};
         view.inspectionYear = current;
     }
     function olderYear(y) {
@@ -11896,7 +11899,7 @@ function inspectionArchiveRows(snapshot, year, latestGroups={}) {
         const key = getAdditionalLocationCompletionKey(location);
         if (key && !groups[key]?.devices?.length) groups[key] = location;
     }
-    const keys = new Set([...Object.keys(groups),...Object.keys(snapshot.completed),...Object.keys(snapshot.testDates),...Object.keys(snapshot.notes||{})]);
+    const keys = new Set([...Object.keys(groups),...Object.keys(snapshot.completed),...Object.keys(snapshot.testDates),...Object.keys(snapshot.dobScheduleHistory || {}),...Object.keys(snapshot.notes||{})]);
     const rows = [];
     for (const bin of keys) {
         const group = groups[bin] || {};
@@ -11908,7 +11911,7 @@ function inspectionArchiveRows(snapshot, year, latestGroups={}) {
             return type==='Full' || type===scope || type==='Legacy';
         };
         const dates = normalizeMapCompletedDatesRecord(mark?.completedDates);
-        const scheduled = [snapshot.testDates[bin],mark?.scheduledDates].map(normalizeMapScheduleRecord);
+        const scheduled = [snapshot.testDates[bin],mark?.scheduledDates,snapshot.dobScheduleHistory?.[bin]].map(normalizeMapScheduleRecord);
         const appointments = inspectionLanes.flatMap(lane=>[...new Set(scheduled.flatMap(s=>s[lane]))]
             .filter(d=>mapScheduleDateYear(d)===year).map(d=>lane.toUpperCase()+' '+d));
         const results = [];
@@ -13190,6 +13193,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory, reco
                 hold: getMapHold(),
                 deviceMonitors: getMapDeviceMonitors(),
                 testDates: getMapTestDates(),
+                dobScheduleHistory: mapDobScheduleHistory,
                 filingRecords: mapPlanner.data(),
                 clearedFilings: mapPlanner.cleared(),
                 notifications: mapInbox.data(),
@@ -16503,7 +16507,17 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         const validation = validateMapScheduledTestDate(row.bin, scheduleType, date);
                         if (!validation.valid) return { valid: false, message: validation.message };
                         const otherField = scheduleType === 'pvi' ? 'scheduledCategoryDates' : 'scheduledPviDates';
-                        const warning = getMapScheduledReadinessWarning(row.bin, scheduleType, date, proposedSchedule?.[otherField]);
+                        const otherLane = scheduleType === 'pvi' ? 'category' : 'pvi';
+                        const manualField = scheduleType === 'pvi' ? 'completedTestCategoryDates' : 'completedTestPviDates';
+                        const scope = proposedSchedule?.completionType ?? row.values.completionType;
+                        let manualDates = proposedSchedule?.[manualField];
+                        if (proposedSchedule?.completionType !== undefined && !getMapCompletionDateLanes(scope).includes(otherLane)) {
+                            manualDates = [];
+                        } else if (proposedSchedule?.completionDate && getMapCompletionDateLanes(scope).includes(otherLane)
+                            && !proposedSchedule.completedTestCategoryDates && !proposedSchedule.completedTestPviDates) {
+                            manualDates = [proposedSchedule.completionDate];
+                        }
+                        const warning = getMapScheduledReadinessWarning(row.bin, scheduleType, date, proposedSchedule?.[otherField], manualDates);
                         if (warning) return { valid: false, message: warning.message + ' To override, use advanced scheduling on the MAP.' };
                     }
                     return parsed;
@@ -17637,8 +17651,11 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (planning) for (const edit of state.edits.values()) {
                 if (edit.sheetId !== planning.id) continue;
                 const column = planning.columns.find(item => item.id === edit.columnId);
-                if (column?.readOnly || !['scheduledCategoryDates', 'scheduledPviDates'].includes(column?.field)) continue;
-                const dates = parseMapTableDateListInput(edit.rawValue);
+                if (column?.readOnly || !['scheduledCategoryDates', 'scheduledPviDates', 'completedTestPviDates',
+                    'completedTestCategoryDates', 'completionDate', 'completionType'].includes(column?.field)) continue;
+                const dates = column.field === 'completionDate' ? parseMapTableSingleDateInput(edit.rawValue)
+                    : column.field === 'completionType' ? { valid: true, value: normalizeMapCompletedTestType(edit.rawValue) }
+                    : parseMapTableDateListInput(edit.rawValue);
                 if (!dates.valid) continue; // The normal validation pass reports the invalid cell.
                 const proposed = proposedSchedules.get(edit.rowIndex) || {};
                 proposed[column.field] = dates.value;
@@ -19900,6 +19917,7 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory, 
                     hold: view.hold || {},
                     deviceMonitors: view.deviceMonitors || {},
                     testDates: view.testDates || {},
+                    dobScheduleHistory: view.dobScheduleHistory || {},
                 filingRecords: view.filingRecords || {},
                 clearedFilings: view.clearedFilings || [],
                 notifications: view.notifications || {},
@@ -20217,14 +20235,14 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory, 
                 throw new Error('Map view contains an invalid or excessive BIN list.');
             }
             ['scheduledDates', 'favorites', 'hidden', 'completed', 'inProcess', 'hold', 'deviceMonitors',
-                'testDates', 'deadlines', 'notes', 'monthLabels'].forEach(field => {
+                'testDates', 'dobScheduleHistory', 'deadlines', 'notes', 'monthLabels'].forEach(field => {
                 const store = source[field];
                 if (store === undefined || store === null) return;
                 if (typeof store !== 'object' || Array.isArray(store)) {
                     throw new Error(`Map view contains invalid BIN keys in ${field}.`);
                 }
                 const invalidKey = Object.keys(store).some(bin => {
-                    if (field === 'completed' || field === 'testDates') return !isValidMapCompletedStoreKey(bin);
+                    if (field === 'completed' || field === 'testDates' || field === 'dobScheduleHistory') return !isValidMapCompletedStoreKey(bin);
                     return !isMapBinStoreKey(bin);
                 });
                 if (invalidKey) throw new Error(`Map view contains invalid BIN keys in ${field}.`);
@@ -20371,6 +20389,7 @@ inspectionYear: view.inspectionYear, inspectionHistory: view.inspectionHistory, 
                 hold: source.hold || {},
                 deviceMonitors: source.deviceMonitors || {},
                 testDates: testDates,
+                dobScheduleHistory: source.dobScheduleHistory || {},
                 filingRecords: mapPlanner.normalize(source.filingRecords),
                 clearedFilings: source.clearedFilings || [],
                 notifications: source.notifications || {},
@@ -20419,6 +20438,7 @@ if (rolled) {
             setMapHold(view.hold || {});
             setMapDeviceMonitors(view.deviceMonitors || {});
             setMapTestDates(view.testDates || {});
+            mapDobScheduleHistory = view.dobScheduleHistory || {};
             mapPlanner.load(view.filingRecords,view.clearedFilings);
             mapInbox.load(view.notifications);
             mapFutureYearView = null;
@@ -21799,6 +21819,7 @@ if (rolled) announceInspectionRollover(view,previous);
             const key = getAdditionalLocationCompletionKey(location);
             if (!key || window.lastBulkSearchResults?.binGroups?.[key] || findAdditionalLocationByCompletionKey(key)) return;
             delete mapTestDates[key];
+            delete mapDobScheduleHistory[key];
             delete mapCompleted[key];
             mapPlanner.removeLocation(key);
         }
@@ -23005,6 +23026,7 @@ if (rolled) announceInspectionRollover(view,previous);
             delete mapHold[bin];
             delete mapDeviceMonitors[bin];
             delete mapTestDates[bin];
+            delete mapDobScheduleHistory[bin];
             delete mapDeadlines[bin];
             deleteMapNotesForBin(bin);
 
@@ -26239,26 +26261,34 @@ if (rolled) announceInspectionRollover(view,previous);
             return true;
         }
 
+        function getMapManualTestDates(entry, lane) {
+            if (!entry || /^DOB/i.test(entry.source || '')) return [];
+            if (entry.status && String(entry.status).toUpperCase() !== 'COMPLETED') return [];
+            const scope = entry.scopeBeforeDob || entry.completionType || entry.testType;
+            if (!getMapCompletionDateLanes(scope).includes(lane)) return [];
+            const dates = normalizeMapCompletedDatesRecord(entry.filingActualDates || entry.completedDates);
+            if (dates[lane].length) return dates[lane];
+            // Only older single-test marks with no dates can identify a test by timestamp alone.
+            if (entry.filingActualDates || hasMapCompletedDates(entry.completedDates) ||
+                normalizeMapCompletedTestType(scope) === 'Full') return [];
+            const stamp = parseMapTimestamp(entry.timestamp || entry.completedAt);
+            return stamp ? [formatLocalDateInputValue(new Date(stamp < 1e11 ? stamp * 1000 : stamp))] : [];
+        }
+
         function getMapTestCompletionDateForYear(bin, type, year) {
             const lane = normalizeMapDeadlineType(type);
             const facts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), year, bin);
-            const candidates = [];
             const dobComplete = lane === 'pvi'
                 ? facts.pviRequiredCount > 0 && facts.pviComplete
                 : facts.categoryRequiredCount > 0 && facts.categoryComplete;
             if (dobComplete) {
                 const timeframe = getMapDobCompletionTimeframe(bin, lane, year);
-                const dobDate = timeframe ? parseMapInspectionDate(timeframe.endDate) : null;
-                if (dobDate) candidates.push(dobDate);
+                if (timeframe) return parseMapInspectionDate(timeframe.endDate);
             }
-            const saved = getMapSavedTestCompletionForYear(bin, lane === 'pvi' ? 'PVI' : 'Category', year);
-            if (saved.isComplete && saved.completionDate) {
-                const savedDate = new Date(saved.completionDate.getTime());
-                savedDate.setHours(0, 0, 0, 0);
-                candidates.push(savedDate);
-            }
-            if (!candidates.length) return null;
-            return new Date(Math.min(...candidates.map(date => date.getTime())));
+            // A DOB promotion to Full must never lend one test's timestamp to the other.
+            const dates = getMapManualTestDates(getMapCompleted()[bin], lane)
+                .filter(date => mapScheduleDateYear(date) === year);
+            return dates.length ? parseMapInspectionDate(dates[dates.length - 1]) : null;
         }
 
         let lastMapDeadlinesMet = [];
@@ -28928,25 +28958,33 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
         }
 
         function reconcileMapScheduledDatesWithDob(bin) {
-            if (!mapTestDates[bin]) return 0;
+            if (!mapTestDates[bin] && !mapDobScheduleHistory[bin]) return 0;
             const record = normalizeMapScheduleRecord(mapTestDates[bin]);
+            const history = normalizeMapScheduleRecord(mapDobScheduleHistory[bin]);
             const currentYear = mapToday().getFullYear();
-            const completionFacts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), currentYear, bin);
+            const facts = getMapBuildingCompletionFacts(getMapGroupForBin(bin), currentYear, bin);
+            const inYear = date => mapScheduleDateYear(date) === currentYear;
+            const prior = getMapCompleted()[bin];
             let removedCount = 0;
-            if (completionFacts.pviComplete) {
-                const before = record.pvi.length;
-                record.pvi = record.pvi.filter(date => !String(date).startsWith(`${currentYear}-`));
-                removedCount += before - record.pvi.length;
+            for (const lane of ['pvi', 'category']) {
+                if (facts[lane + 'Complete']) {
+                    const retired = record[lane].filter(inYear);
+                    removedCount += retired.length;
+                    history[lane] = normalizeMapDateList([...history[lane], ...retired]);
+                    record[lane] = record[lane].filter(date => !inYear(date));
+                } else {
+                    // A roster change or DOB correction can reopen only one test.
+                    const manualScope = prior && !/^DOB/i.test(prior.source || '') &&
+                        (prior.scopeBeforeDob || prior.completionType || prior.testType);
+                    if (getMapCompletionDateLanes(manualScope).includes(lane)) continue;
+                    record[lane] = normalizeMapDateList([...record[lane], ...history[lane].filter(inYear)]);
+                    history[lane] = history[lane].filter(date => !inYear(date));
+                }
             }
-            if (completionFacts.categoryComplete) {
-                const before = record.category.length;
-                record.category = record.category.filter(date => !String(date).startsWith(`${currentYear}-`));
-                removedCount += before - record.category.length;
-            }
-            if (removedCount > 0) {
-                if (getMapScheduleDates(record).length > 0) mapTestDates[bin] = record;
-                else delete mapTestDates[bin];
-            }
+            if (getMapScheduleDates(record).length) mapTestDates[bin] = record;
+            else delete mapTestDates[bin];
+            if (getMapScheduleDates(history).length) mapDobScheduleHistory[bin] = history;
+            else delete mapDobScheduleHistory[bin];
             return removedCount;
         }
 
@@ -29041,7 +29079,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             return readyDate;
         }
 
-        function getMapScheduledReadinessWarning(bin, type, dateStr, proposedOtherDates) {
+        function getMapScheduledReadinessWarning(bin, type, dateStr, proposedOtherDates, proposedManualDates) {
             const normalizedType = normalizeMapScheduleType(type);
             if (normalizedType !== 'pvi' && normalizedType !== 'category') return null;
             const scheduledDate = parseMapInspectionDate(dateStr);
@@ -29052,13 +29090,18 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const otherDates = proposedOtherDates ?? getTestDatesForBin(bin, other);
             const gap = typeof MAP_ANNUAL_TEST_GAP_DAYS === 'number' ? MAP_ANNUAL_TEST_GAP_DAYS : 91;
             const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
-            for (const otherDate of otherDates) {
+            const year = scheduledDate.getFullYear();
+            const manual = new Set([
+                ...(proposedManualDates ?? getMapManualTestDates(getMapCompleted()[bin], other)),
+                ...getMapManualTestDates(mapInspectionHistory[year - 1]?.completed?.[bin], other)
+            ]);
+            for (const otherDate of new Set([...manual, ...otherDates])) {
                 const booked = parseMapInspectionDate(otherDate);
                 if (!booked) continue;
                 const days = Math.abs(day(booked) - day(scheduledDate));
                 if (days < gap) {
                     const label = other === 'pvi' ? 'PVI' : 'Category';
-                    return { count: 1, devices: [], message: `The ${label} appointment on ${otherDate} is only ${days} day${days === 1 ? '' : 's'} from ${dateStr}. Allow at least ${gap} days between PVI and Category tests.` };
+                    return { count: 1, devices: [], message: `The ${label} ${manual.has(otherDate) ? 'completion' : 'appointment'} on ${otherDate} is only ${days} day${days === 1 ? '' : 's'} from ${dateStr}. Allow at least ${gap} days between PVI and Category tests.` };
                 }
             }
             const group = getMapGroupForBin(bin);
@@ -52204,7 +52247,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
 
     <button onclick="submitFeedback()" class="feedback-button">Submit Feedback</button>
     <div class="credit-text">Created by <a href="https://www.linkedin.com/in/michaelmontesano/" target="_blank" rel="noopener noreferrer">Michael Montesano</a></div>
-    <div style="font-size: 0.75rem; color: #888; text-align: center; margin-top: 0.5rem;">version 8</div>
+    <div style="font-size: 0.75rem; color: #888; text-align: center; margin-top: 0.5rem;">version 10</div>
 
     <!-- Map restore pill — shown when the map is minimized -->
     <div id="mapRestorePill" style="display: none; position: fixed; bottom: 18px; left: 18px; z-index: 10002;">
