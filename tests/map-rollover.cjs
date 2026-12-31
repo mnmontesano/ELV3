@@ -20,13 +20,15 @@ const fn = name => {
 };
 const block=(from,to)=>html.slice(html.indexOf(from),html.indexOf(to,html.indexOf(from)));
 const src = [ "let historicalMapYear=0; const ELV3_UPLOAD_LIMITS={mapViewBytes:52428800}, MAP_ADDRESS_ALIAS_MAX=100, escapeMapSuggestionHtml=x=>x;",
+    fn('mapYearFileText'),
     block('// A file owns its history','function showInspectionYears'),
     block("const lanes = ['pvi','category','general'];","function summary()"),
     block('const MAP_VIEW_IMPORT_MAX_VALUES','function restoreMapViewState'),
     ...('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice isMapBinStoreKey isMapCustomLocationStoreKey isValidMapCompletedStoreKey getAdditionalLocationCompletionKey parseMapTimestamp getMapDeviceReportTestInfo mapDobDeviceIsActiveForCompletion mapDobDeviceCat5DueForSelectedYear normalizeMapCompletedTestType getMapCompletedTestLabel normalizeMapCompletedDatesRecord formatLocalDateInputValue normalizeMapAddressCodes normalizeMapAddressAliases getMapTestBypassKey findMapBinForDevice normalizeMapDateList normalizeMapScheduleType normalizeMapScheduleRecord getMapScheduleDates mapScheduleDateYear parseMapInspectionDate sanitizeMapViewForExport getMapDeviceTestingReadyDate').split(' ').map(fn)
 ].join('\n');
 const test = `
-const mapPlanner={normalize};
+const notices=[],alert=msg=>notices.push(msg);
+const mapPlanner={normalize,data:()=>records};
 
 const getMapGroupForBin=bin=>v.lastBulkSearchResults.binGroups[bin], getMapDeviceTestBypass=()=>null, getMapCompleted=()=>v.completed, getMapTestDates=()=>({}),getMapBuildingAddressForBin=()=> 'Test';
 const key='1234567::1P1';
@@ -104,12 +106,58 @@ check(!collect('2027-01-02').find(r=>r.d==='2027-01-01').dob,'January reminder m
 records={};
 const reread=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(v))));
 check(mapCategoryCreditYear(parseMapInspectionDate('2027-01-02'),'cat1','1234567','1P1',reread.inspectionHistory)===2026,'credit after save');
-preserveMapJanuaryCredit('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
+preserveMapDobEvidence('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
 liveDevice.cat1_latest_report_filed='2027-06-10';
 check(archiveCount()===1 && collect('2027-06-11').find(r=>r.d==='2026-12-20').filed==='2027-01-02','January evidence survives a newer DOB report');
 check(getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1,'new report counts for active year');
-delete old.januaryCredits;
+delete old.dobCredits;
 liveDevice.cat1_latest_report_filed='2027-01-02';
+// Manual reports entered after December take precedence, even after the deadline.
+const decReport={d:'2026-12-20',lane:'category',kind:'cat1',device:'1P1',filed:'2027-01-11'};
+records={1234567:[decReport]};
+liveDevice.cat1_latest_report_filed=decReport.filed;
+check(!getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1 && archiveCount()===1,'late filing assigned once');
+liveDevice.cat1_latest_report_filed='2027-01-12';
+check(getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1,'different filing remains current');
+const archivedRoster=old.lastBulkSearchResults.binGroups[1234567].devices;
+archivedRoster.push({device_number:'1P3'});
+records={1234567:[{...decReport,device:'1P3',filed:''}]};
+liveDevice.cat1_latest_report_filed='2027-01-02';
+check(getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1 && archiveCount()===0,'different device cannot claim filing');
+check(collect('2027-01-12').some(r=>r.device==='1P3' && r.state==='late'),'other device stays overdue');
+old.filingRecords=records;
+records={};archivedRoster.pop();
+check(!getMapDeviceReportTestInfo(liveDevice,2027,'1234567').hasCat1,'reset removes stale archived device restriction');
+delete old.filingRecords;
+
+// A December stamp first seen after rollover must survive a later replacement.
+liveDevice.cat1_latest_report_filed='2026-12-30';
+preserveMapDobEvidence('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
+liveDevice.cat1_latest_report_filed='2027-06-10';
+preserveMapDobEvidence('1234567',{device_number:'1P1',periodic_latest_inspection:'2026-12-29',
+    cat5_latest_report_filed:'2026-12-31'},{periodic_latest_inspection:'2027-06-01',cat5_latest_report_filed:'2031-12-25'});
+const retained=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(v))));
+check(savedMapDobEvidence(retained.inspectionHistory[2026],'1234567','1P1','pvi')==='2026-12-29','PVI retained');
+check(savedMapDobEvidence(retained.inspectionHistory[2026],'1234567','1P1','cat5')==='2026-12-31','CAT 5 retained');
+const previousHistory=mapInspectionHistory;
+mapInspectionHistory=retained.inspectionHistory;
+check(collect('2027-06-11').find(r=>r.d==='2026-12-20').filed==='2026-12-30','December filing survives refresh and reopen');
+check(inspectionArchiveRows(mapInspectionHistory[2026],2026,{1234567:former}).find(r=>r.name.includes('1234567')).progress['CAT 1'].done===1,'archive keeps December filing');
+mapInspectionHistory=previousHistory;
+delete old.dobCredits;
+liveDevice.cat1_latest_report_filed='2027-01-02';
+
+// Round-trip active, future, and frozen notes. Reject unrelated unreadable fields before saving.
+const noteTest=sanitizeMapViewForExport(structuredClone(v));
+const noteText=String.fromCharCode(39,34,38,60,62,92,96,10)+'x'.repeat(20001);
+noteTest.view.notes[1234567]=noteText;
+noteTest.view.notesByYear[2028]={1234567:noteText};
+noteTest.view.inspectionHistory[2026].notes[1234567]=noteText;
+const checked=normalizeImportedMapView(JSON.parse(mapYearFileText(noteTest)));
+check(checked.notes[1234567]===noteText && checked.notesByYear[2028][1234567]===noteText &&
+    checked.inspectionHistory[2026].notes[1234567]===noteText,'long notes and punctuation survive');
+noteTest.view.lastBulkSearchResults.binGroups[1234567].address=noteText;
+check(mapYearFileText(noteTest)===null && notices.at(-1).includes('unchanged'),'block unreadable save');
 const originalGroup=old.lastBulkSearchResults.binGroups[1234567];
 delete old.lastBulkSearchResults.binGroups[1234567];
 const additional={bin:'1234567',devices:[...originalGroup.devices,{device_number:'1P9'}]};

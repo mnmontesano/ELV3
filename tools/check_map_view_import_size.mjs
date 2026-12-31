@@ -104,7 +104,7 @@ assert.equal(Object.keys(loadedDeviceListView.lastBulkSearchResults.binGroups).l
 // Other long text, and unsafe text in the device list, are still handled as before.
 const longNoteView = buildView(4, 4);
 longNoteView.view.notes = { 1000000: 'x'.repeat(20001) };
-assert.throws(() => normalizeImportedMapView(longNoteView), /oversized text value/);
+assert.equal(normalizeImportedMapView(longNoteView).notes[1000000], longNoteView.view.notes[1000000]);
 const unsafeListView = buildView(4, 4);
 unsafeListView.view.bulkDeviceNumbers = '1P00000\n<img src=x>';
 assert.equal(normalizeImportedMapView(unsafeListView).bulkDeviceNumbers, '1P00000\n‹img src=x›');
