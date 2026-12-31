@@ -103,9 +103,11 @@ function checkYearEdits(){
     assert.equal(c.mapNotes[bin],'December draft');
     assert.equal(c.getMapDisplayedNote(bin),'January');
     editor.dataset.noteYear='2027';
+    c.mapTestDates[bin]={pvi:['2027-07-01']};
     const prior=c.mapCompleted[bin]={completionType:'Full'};
     c.commitMapTablePlanningRow({bin,changedFields:new Set(['note']),values:{note:'Table',scheduledPviDates:[],scheduledCategoryDates:[],scheduledGeneralDates:[]}});
     assert.equal(c.mapCompleted[bin],prior);
+    assert.equal(c.mapTestDates[bin].pvi.join(),'2027-07-01');
     assert.equal(editor.value,'Table');
     load('applyBulkNote',12);
     c.applyBulkNote('append');
@@ -160,7 +162,7 @@ async function checkMapSafeguards() {
     assert.equal(c.getMapDisplayedNote(bin),'');
     assert.equal(c.getMapDisplayedNote('other'),'January');
 
-    for(const bad of ['2/29/27','02/29/2027','2027-02-29','Apr 31, 2027']) {
+    for(const bad of ['01/01/0027','2/29/27','02/29/2027','2027-02-29','Apr 31, 2027']) {
         assert.equal(c.parseMapTableSingleDateInput(bad).valid,false);
     }
     assert.equal(c.parseMapTableSingleDateInput('2/29/28').value,'2028-02-29');
@@ -177,6 +179,26 @@ async function checkMapSafeguards() {
     assert.equal(schedule.parse('2027-01-02;2027-03-03',row).valid,true);
 
     const dates=makeColumn('completed','Completed PVI Dates','completedTestPviDates','');
+    load('parseExcelDate validMapCompletionYear');
+    for (const invalid of ['February 29, 2027','02/29/27','01/01/0027','2026-12-30','2027-04-31']) {
+        assert.equal(c.parseExcelDate(invalid),null,invalid);
+    }
+    assert.equal(c.parseExcelDate('Feb 29, 2028'),'2028-02-29');
+    assert.equal(c.parseExcelDate('03/07/27'),'2027-03-07');
+    assert.equal(c.parseMapTableDateListInput('01/01/0027').valid,false);
+    assert.equal(c.validMapCompletionYear({pvi:['2027-03-01','2028-05-01']},'PVI'),false);
+    assert.equal(dates.parse('2028-01-02',row).valid,false);
+    assert.equal(schedule.parse('2026-12-10',row).valid,false);
+    const general=makeColumn('gen','Unspecified','scheduledGeneralDates','');
+    assert.equal(general.parse('2026-12-10',row).valid,false);
+    assert.equal(general.parse('2028-12-10',row).valid,true);
+    c.mapTestDates[bin]={category:['2027-04-01']};
+    assert.match(schedule.parse('2027-04-02',row).message,/91 days/);
+    assert.match(schedule.parse('2027-03-31',row).message,/91 days/);
+    assert.equal(schedule.parse('2027-07-01',row).valid,true);
+    assert.equal(c.getMapScheduledReadinessWarning(bin,'category','2027-04-02',['2027-01-01']),null);
+    assert.match(c.getMapScheduledReadinessWarning(bin,'category','2027-01-02',['2026-12-30']).message,/91 days/);
+    c.mapTestDates[bin]={};
     const scope={id:'scope',field:'completionType',parse:value=>({valid:true,value}),set:(r,v)=>{r.values.completionType=v}};
     const sheets=[{id:'planning',columns:[dates,scope],rows:[row]}];
     const edits=new Map([[1,{sheetId:'planning',columnId:dates.id,rowIndex:0,rawValue:'2027-04-01'}]]);
@@ -193,6 +215,37 @@ async function checkMapSafeguards() {
     edits.get(2).rawValue='PVI';
     assert.equal(await c.applyMapTableViewEdits(false),true);
     assert.equal(row.values.completedTestPviDates.join(),'2027-04-01');
+    const cat=makeColumn('cat','Category','scheduledCategoryDates','category');
+    sheets[0].columns.push(schedule,cat);
+    row.values.scheduledCategoryDates=[];
+    c.getMapCategoryScheduleRules=()=>({categoryCompleteForYear:false});
+    const change=(column,rawValue)=>({sheetId:'planning',columnId:column.id,rowIndex:0,rawValue});
+    edits.set(1,change(schedule,'2027-04-02'));
+    edits.set(2,change(cat,'2027-04-01'));
+    assert.equal(await c.applyMapTableViewEdits(false),false);
+    assert.match(modal.status,/91 days/);
+    assert.equal(edits.size,2);
+    c.mapTestDates[bin]={category:['2027-04-01']};
+    edits.set(2,change(cat,''));
+    assert.equal(await c.applyMapTableViewEdits(false),true);
+    const processDate={id:'processDate',field:'inProcessDate',parse:c.parseMapTableSingleDateInput,set:noop};
+    const completionDate={id:'date',field:'completionDate',parse:c.parseMapTableSingleDateInput,set:noop};
+    sheets[0].columns.push(processDate,completionDate);
+    edits.set(1,change(processDate,'2027-04-01'));
+    assert.equal(await c.applyMapTableViewEdits(false),false);
+    assert.match(modal.status,/Enable In Process/);
+    edits.set(1,change(completionDate,'2028-01-01'));
+    assert.equal(await c.applyMapTableViewEdits(false),false);
+    assert.match(modal.status,/must be in 2027/);
+    edits.clear();
+    c.applyDobVerifiedCompletionDates=noop;
+    c.mapTestDates[bin]={general:['2027-01-01','2028-01-01']};
+    c.commitMapTablePlanningRow({bin,changedFields:new Set(['completionType']),values:{
+        completionType:'PVI',completionDate:'2027-01-01',completedTestPviDates:['2027-01-01'],
+        completedTestCategoryDates:[],completedPviDates:[],completedCategoryDates:[],completedGeneralDates:[]
+    }});
+    assert.equal(c.mapCompleted[bin].scheduledDates.general.join(),'2027-01-01');
+    assert.equal(c.mapTestDates[bin].general.join(),'2028-01-01');
     assert.equal(edits.size,0);
 }
 refresh().then(checkYearEdits).then(checkMapSafeguards).then(()=>console.log('MAP integrity checks passed')).catch(e=>{console.error(e);process.exitCode=1});
