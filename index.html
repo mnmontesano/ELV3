@@ -1725,7 +1725,7 @@
                                 <div id="testDatesPanelList" style="max-height: 260px; overflow-y: auto; margin-bottom: 8px;">
                                     <div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No scheduled test dates</div>
                                 </div>
-                                <button onclick="clearAllTestDates()" class="mcp-btn" style="color:#ff6b6b;">Clear All Test Dates</button>
+                                <button onclick="clearAllTestDates()" class="mcp-btn" style="color:#ff6b6b;">Clear Scheduling Year Dates</button>
                             </div>
                         </div>
 
@@ -16094,9 +16094,11 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
         function parseMapTableSingleDateInput(rawValue) {
             const value = String(rawValue || '').trim();
             if (!value) return { valid: true, value: '' };
-            const parsed = parseMapInspectionDate(value);
+            const canonical = normalizeMapDateList([value])[0];
+            const parsed = parseMapInspectionDate(canonical || value);
             const normalized = parsed ? formatLocalDateInputValue(parsed) : '';
-            if (!normalized || (/^\d{4}-\d{2}-\d{2}$/.test(value) && normalized !== value)) {
+            // Also accept the month-name format shown in the inspection table.
+            if (!normalized || (canonical ? normalized !== canonical : formatMapTableReadableDate(parsed).toLowerCase() !== value.toLowerCase())) {
                 return { valid: false, message: 'Enter a valid date.' };
             }
             return { valid: true, value: normalized };
@@ -16452,8 +16454,11 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     const parsed = parseMapTableDateListInput(rawValue);
                     if (!parsed.valid || !scheduleType) return parsed;
                     for (const date of parsed.value) {
+                        if (row.values[field].includes(date)) continue;
                         const validation = validateMapScheduledTestDate(row.bin, scheduleType, date);
                         if (!validation.valid) return { valid: false, message: validation.message };
+                        const warning = getMapScheduledReadinessWarning(row.bin, scheduleType, date);
+                        if (warning) return { valid: false, message: warning.message + ' To override, use advanced scheduling on the MAP.' };
                     }
                     return parsed;
                 }
@@ -17606,18 +17611,44 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     return false;
                 }
             }
+            const completionLanes = {
+                completedTestPviDates: 'pvi', completedTestCategoryDates: 'category',
+                completedPviDates: 'pvi', completedCategoryDates: 'category', completedGeneralDates: 'general'
+            };
             const proposedCompletionRows = new Map();
             parsedEdits.forEach(edit => {
-                if (edit.sheet.id !== 'planning' || !['completionType', 'completionDate'].includes(edit.column.field)) return;
-                const proposed = proposedCompletionRows.get(edit.row) || { ...edit.row.values };
+                if (edit.sheet.id !== 'planning') return;
+                if (!['completionType', 'completionDate'].includes(edit.column.field) && !completionLanes[edit.column.field]) return;
+                const proposed = proposedCompletionRows.get(edit.row) || {};
                 proposed[edit.column.field] = edit.value;
                 proposedCompletionRows.set(edit.row, proposed);
             });
+            // Check the final scope for the entire row before applying any cell changes.
+            for (const { sheet, row, rowIndex, column, value } of parsedEdits) {
+                const lane = completionLanes[column.field];
+                if (sheet.id !== 'planning' || (!lane && column.field !== 'completionDate') || !value?.length) continue;
+                const scope = normalizeMapCompletedTestType(proposedCompletionRows.get(row).completionType ?? row.values.completionType);
+                if (!scope || (lane && lane !== 'general' && !getMapCompletionDateLanes(scope).includes(lane))) {
+                    setMapTableStatus(modal, `Row ${rowIndex + 1}, ${column.label}: Choose a matching completion scope. Your pending edits were kept.`, '#ff6b6b');
+                    return false;
+                }
+            }
             for (const [row, proposed] of proposedCompletionRows) {
-                const completionType = normalizeMapCompletedTestType(proposed.completionType);
+                const completionType = normalizeMapCompletedTestType(proposed.completionType ?? row.values.completionType);
                 if (!completionType) continue;
-                const completionDate = proposed.completionDate || formatLocalDateInputValue(mapToday());
-                if (!confirmMapManualDateForDobCompletedTest(row.bin, completionType, completionDate)) {
+                // Saved appointments are history, not new manual completion dates.
+                const dates = [];
+                for (const [field, type] of [['completedTestPviDates', 'PVI'], ['completedTestCategoryDates', 'Category']]) {
+                    for (const date of proposed[field] || []) {
+                        if (!row.values[field]?.includes(date)) dates.push([type, date]);
+                    }
+                }
+                if (proposed.completionDate || (!dates.length && proposed.completionType)) {
+                    const date = (proposed.completionDate ?? row.values.completionDate) || formatLocalDateInputValue(mapToday());
+                    dates.push([completionType, date]);
+                }
+                if (!dates.length) continue;
+                if (!dates.every(([type, date]) => confirmMapManualDateForDobCompletedTest(row.bin, type, date))) {
                     setMapTableStatus(modal, 'Completion change canceled. Your pending Table View edits were kept.', '#ff9800');
                     return false;
                 }
@@ -24110,7 +24141,7 @@ if (rolled) announceInspectionRollover(view,previous);
             if (Object.keys(mapNotes).length) {
                 mapNotesByYear[mapNotesYear] = { ...(mapNotesByYear[mapNotesYear] || {}), ...mapNotes };
             }
-mapNotes = {...mapNotes,...mapNotesByYear[current]};
+            mapNotes = mapNotesByYear[current] || {};
             delete mapNotesByYear[current];
             mapNotesYear = current;
         }
@@ -24151,8 +24182,7 @@ mapNotes = {...mapNotes,...mapNotesByYear[current]};
             return note;
         }
 
-        function updateDisplayedMapNote(bin, value) {
-            const year = getMapDisplayedCalendarYear();
+        function updateDisplayedMapNote(bin, value, year = getMapDisplayedCalendarYear()) {
             const note = setMapNoteForYear(bin, year, value);
             const editor = document.getElementById('mapNote_' + bin);
             if (editor && Number(editor.dataset.noteYear) === year) editor.value = note;
@@ -27553,16 +27583,23 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             updateMapControlsPanel();
         }
 
+        function getMapDisplayedNotes(year = getMapDisplayedCalendarYear()) {
+            return year === mapNotesYear ? mapNotes : (mapNotesByYear[year] || {});
+        }
+
         function clearAllMapNotes() {
-            if (confirm('Clear all building notes?')) {
-                const count = Object.keys(mapNotes || {}).length;
-                mapNotes = {};
-                if (count > 0) addMapActivity('Cleared all building notes', { type: 'Note', details: `${count} note${count !== 1 ? 's' : ''} cleared` });
-                showMapNotification('All building notes cleared', '#ff9800');
-                updateMapControlsPanel();
-                if (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) {
-                    initBuildingMap(window.lastBulkSearchResults.binGroups, true);
-                }
+            const year = getMapDisplayedCalendarYear();
+            const bins = Object.keys(getMapDisplayedNotes(year));
+            const count = bins.length;
+            if (!count) return showMapNotification(`No building notes for ${year}`, '#ff9800');
+            const label = `${count} building note${count === 1 ? '' : 's'}`;
+            if (!confirm(`Clear ${label} for ${year} across all buildings? Other years will be kept.`)) return;
+            bins.forEach(bin => updateDisplayedMapNote(bin, '', year));
+            addMapActivity('Cleared building notes', { type: 'Note', details: `${label} cleared for ${year}` });
+            showMapNotification(`Cleared ${label} for ${year}`, '#ff9800');
+            updateMapControlsPanel();
+            if (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) {
+                initBuildingMap(window.lastBulkSearchResults.binGroups, true);
             }
         }
 
@@ -29141,9 +29178,9 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const bypassEligibility = !!opts.bypassEligibility;
             const normalizedType = normalizeMapScheduleType(type);
             if (normalizedType !== 'pvi' && normalizedType !== 'category') return { valid: true, message: '', rules: null };
-            const scheduledDate = new Date(dateStr + 'T00:00:00');
+            const scheduledDate = parseMapInspectionDate(dateStr);
             const testLabel = normalizedType === 'pvi' ? 'PVI' : 'Category';
-            if (isNaN(scheduledDate.getTime())) return { valid: false, message: `Please select a valid ${testLabel} date.`, rules: null };
+            if (!scheduledDate || formatLocalDateInputValue(scheduledDate) !== dateStr) return { valid: false, message: `Please select a valid ${testLabel} date.`, rules: null };
             if (normalizedType === 'pvi') {
                 const completion = getMapTestCompletionForYear(bin, 'PVI', scheduledDate.getFullYear());
                 const rules = {
@@ -31969,15 +32006,17 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
         }
 
         function clearAllTestDates() {
-            if (confirm('Clear all scheduled test dates from all buildings?')) {
-                const count = Object.values(getMapTestDates() || {}).reduce((sum, dates) => sum + getMapScheduleDates(dates).length, 0);
-                setMapTestDates({});
-                if (count > 0) addMapActivity('Cleared all scheduled dates', { type: 'Schedule', details: `${count} date${count !== 1 ? 's' : ''} cleared` });
-                updateTestDatesPanel();
-                showMapNotification('All scheduled test dates cleared', '#ff9800');
-                if (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) {
-                    initBuildingMap(window.lastBulkSearchResults.binGroups, true);
-                }
+            const year = getMapSchedulePlanningYear();
+            const count = countMapScheduledDatesForYear(year);
+            if (!count) return showMapNotification(`No scheduled tests for ${year}`, '#ff9800');
+            const label = `${count} scheduled test${count === 1 ? '' : 's'}`;
+            if (!confirm(`Clear ${label} for ${year} across all buildings? Other years will be kept.`)) return;
+            Object.keys(getMapTestDates()).forEach(bin => clearMapScheduledDatesForBin(bin, { year, quiet: true }));
+            addMapActivity('Cleared scheduled dates', { type: 'Schedule', details: `${label} cleared for ${year}` });
+            updateTestDatesPanel();
+            showMapNotification(`Cleared ${label} for ${year}`, '#ff9800');
+            if (window.lastBulkSearchResults && window.lastBulkSearchResults.binGroups) {
+                initBuildingMap(window.lastBulkSearchResults.binGroups, true);
             }
         }
 
@@ -35115,7 +35154,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         <div id="notesBuildingsList" style="max-height: 220px; overflow-y: auto; margin-bottom: 8px;">
                             <div style="font-size: 1em; opacity: 0.6; text-align: center; padding: 8px;">No building notes</div>
                         </div>
-                        <button onclick="clearAllMapNotes()" class="mcp-btn" style="color:#ff9800;">Clear All Notes</button>
+                        <button onclick="clearAllMapNotes()" class="mcp-btn" style="color:#ff9800;">Clear Displayed Year Notes</button>
                     </div>
                 `;
                 panelBody.appendChild(notesSection);
@@ -36682,7 +36721,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const completedMap = getMapCompleted();
             const inProcessMap = getMapInProcess();
             const holdMap = getMapHold();
-            const notesMap = getMapNotes();
+            const notesMap = getMapDisplayedNotes();
             const favoritesCount = Object.keys(favorites).length;
             const deviceMonitorsCount = Object.keys(deviceMonitors || {}).length;
             const hiddenCount = Object.keys(hidden).length;
