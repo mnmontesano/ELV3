@@ -11798,11 +11798,70 @@ function recordInspectionReview(year,key,performed) {
     (snapshot.manualReviews ||= {})[key] = {performed,confirmedAt:Date.now()};
 }
 
+function mapYearRoster(snapshot, bin) {
+    const primary = snapshot?.lastBulkSearchResults?.binGroups?.[bin];
+    if (primary?.devices?.length) return primary;
+    return snapshot?.additionalLocations?.find(loc => getAdditionalLocationCompletionKey(loc) === String(bin)) || primary;
+}
+
+function mapRosterId(value) {
+    return String(value || '').replace(/\s/g,'').toUpperCase();
+}
+
+// Keep the DOB filing date intact. Only a matching December test can claim a
+// January filing for the previous cycle. An appointment alone is not evidence.
+function mapCategoryCreditYear(date, kind, bin, number, history = mapInspectionHistory) {
+    const year = date?.getFullYear();
+    if (!year || date.getMonth() !== 0 || date.getDate() > 21) return year;
+    const prior = year - 1;
+    const snapshot = history?.[prior];
+    const id = mapRosterId(number);
+    if (!snapshot || !id) return year;
+    const device = mapYearRoster(snapshot, bin)?.devices?.find(d => mapRosterId(d.device_number) === id);
+    if (!device || !mapDobDeviceIsActiveForCompletion(device)) return year;
+    const mark = snapshot.completed?.[bin];
+    const dates = mark?.filingActualDates?.category ??
+        (/^DOB/i.test(mark?.source || '') ? [] : mark?.completedDates?.category || []);
+    const filed = Date.UTC(year, 0, date.getDate());
+    const inWindow = d => typeof d === 'string' && d.startsWith(prior+'-12-') &&
+        filed - Date.parse(d) <= 21 * 86400000;
+    const saved = snapshot.filingRecords?.[bin];
+    const reports = (Array.isArray(saved) ? saved : []).filter(r => r.lane === 'category' &&
+        (r.kind === kind || r.kind === 'category') && (!r.device || mapRosterId(r.device) === id) && inWindow(r.d));
+    if (!reports.length && !(Array.isArray(dates) && dates.some(inWindow))) return year;
+    if (reports.some(r => r.filed && Date.parse(r.filed) === filed)) return prior;
+    if (reports.length && reports.every(r => r.filed)) return year;
+    const info = getMapDeviceReportTestInfo(device, prior, bin, snapshot);
+    const missing = kind === 'cat1' ? info.requiresCat1 && !info.hasCat1 : info.requiresCat5 && !info.hasCat5;
+    return missing ? prior : year;
+}
+
+// Preserve a December credit separately from the frozen DOB roster when the
+// live "latest report" field advances. Never overwrite a year-end device.
+function preserveMapJanuaryCredit(bin, device, fresh) {
+    for (const kind of ['cat1','cat5']) {
+        const field = kind+'_latest_report_filed';
+        const previous = parseMapInspectionDate(device[field]);
+        if (!previous || previous.getMonth() !== 0 || previous.getDate() > 21) continue;
+        const next = parseMapInspectionDate(fresh[field]);
+        if (!next || next <= previous) continue;
+        const year = mapCategoryCreditYear(previous, kind, bin, device.device_number);
+        if (year === previous.getFullYear()) continue;
+        const credits = mapInspectionHistory[year].januaryCredits ||= {};
+        credits[JSON.stringify([String(bin),mapRosterId(device.device_number),kind])] = formatLocalDateInputValue(previous);
+    }
+}
+
+function savedMapJanuaryCredit(snapshot, bin, number, kind) {
+    const key = JSON.stringify([String(bin),mapRosterId(number),kind]);
+    return snapshot?.januaryCredits?.[key] || '';
+}
+
 function inspectionArchiveRows(snapshot, year, latestGroups={}) {
     const groups = {...snapshot.lastBulkSearchResults.binGroups};
     for (const location of snapshot.additionalLocations) {
         const key = getAdditionalLocationCompletionKey(location);
-        if (key && !groups[key]) groups[key] = location;
+        if (key && !groups[key]?.devices?.length) groups[key] = location;
     }
     const keys = new Set([...Object.keys(groups),...Object.keys(snapshot.completed),...Object.keys(snapshot.testDates),...Object.keys(snapshot.notes||{})]);
     const rows = [];
@@ -11834,15 +11893,18 @@ function inspectionArchiveRows(snapshot, year, latestGroups={}) {
             else awaiting.push(title);
             reviews.push({key,title,performed,suggested:candidates.length===1 ? candidates[0] : ''});
         }
-        const latest = new Map((latestGroups[bin]?.devices || []).map(d=>[d.device_number,d]));
+        const latest = new Map((latestGroups[bin]?.devices || []).map(d=>[mapRosterId(d.device_number),d]));
         for (const device of group.devices || []) {
             if (!mapDobDeviceIsActiveForCompletion(device)) continue;
             const info = getMapDeviceReportTestInfo(device,year,bin,snapshot);
-            const newer = latest.get(device.device_number);
-            if (newer) {
+            const newer = latest.get(mapRosterId(device.device_number));
+            if (newer || snapshot.januaryCredits) {
                 for (const [field,flag,dateKey] of [['periodic_latest_inspection','hasPVI','pviDate'],['cat1_latest_report_filed','hasCat1','cat1Date'],['cat5_latest_report_filed','hasCat5','cat5Date']]) {
-                    const observed = parseMapInspectionDate(newer[field]);
-                    if (!info[flag] && observed?.getFullYear()===year) {
+                    const saved = flag === 'hasPVI' ? '' : savedMapJanuaryCredit(snapshot, bin, device.device_number, flag === 'hasCat1' ? 'cat1' : 'cat5');
+                    const observed = parseMapInspectionDate(saved || newer?.[field]);
+                    const credit = flag === 'hasPVI' ? observed?.getFullYear() :
+                        mapCategoryCreditYear(observed, flag === 'hasCat1' ? 'cat1' : 'cat5', bin, device.device_number);
+                    if (!info[flag] && credit === year) {
                         info[flag]=true;
                         info[dateKey]=observed;
                     }
@@ -11934,11 +11996,13 @@ function archivedReviewHtml(bin) {
     return labels.map(label=>'<div style="padding:4px 0;font-size:12px">Reviewer confirmed · '+escapeMapSuggestionHtml(label)+'</div>').join('');
 }
 
-function loadInspectionMap(snapshot) {
+function loadInspectionMap(snapshot, previous) {
     if (!historicalMapYear || !window.frameElement || !window.L || historicalMapYear!==Number(snapshot.inspectionYear)) throw Error('Map controls failed to load.');
     // Reuse the normal file validator before passing stored data to popup templates.
     const copy=inspectionMapCopy(snapshot,historicalMapYear);
     const view=normalizeImportedMapView({view:copy});
+    // A January date in this archive may belong to the preceding December.
+    if (previous) view.inspectionHistory[historicalMapYear-1]=structuredClone(previous);
     for (const [key,review] of Object.entries(copy.manualReviews || {})) {
         const [bin,device,test]=key.split('::');
         if (!isReviewedTestDate(review?.performed,historicalMapYear)) continue;
@@ -11998,7 +12062,7 @@ function openInspectionMap(year) {
         };
         next.onload=()=>{
             if (!viewer.open || next!==frame) return;
-            try { next.contentWindow.loadInspectionMap(data); }
+            try { next.contentWindow.loadInspectionMap(data,mapInspectionHistory[selected-1]); }
             catch (error) { console.warn('Archived map unavailable',error); fail(); }
         };
         const url=new URL(location.href);
@@ -12125,7 +12189,12 @@ function showInspectionYears(mode='history', selectedYear) {
         openMap.hidden=year!==mapInspectionYear && !hasInspectionMap(snapshot);
         openMap.textContent=year===mapInspectionYear?'Return to active map':'Open '+year+' map';
         openMap.onclick=()=>year===mapInspectionYear ? dialog.close() : openInspectionMap(year);
-        rows=inspectionArchiveRows(snapshot,year,window.lastBulkSearchResults?.binGroups);
+        const latestGroups = {...window.lastBulkSearchResults?.binGroups};
+        for (const loc of getAdditionalLocations()) {
+            const key = getAdditionalLocationCompletionKey(loc);
+            if (key && !latestGroups[key]?.devices?.length) latestGroups[key] = loc;
+        }
+        rows=inspectionArchiveRows(snapshot,year,latestGroups);
         el('[data-review]').textContent = mapInspectionHistory[year] && rows.some(r=>r.awaiting.length) ?
             'Review manual completions missing DOB confirmation. Check the actual test date against your records and confirm only tests completed on time. This does not mark a DOB filing as filed.' : '';
         limit=75;
@@ -12160,6 +12229,17 @@ function checkInspectionYear() {
     const view=structuredClone(buildMapViewExportPayload().view);
     restoreMapViewState(view);
 }
+// Wake at local New Year rather than waiting for the next polling tick.
+// Retain polling and resume checks for suspended tabs and clock changes.
+function scheduleInspectionMidnight() {
+    if (historicalMapYear) return;
+    const now = new Date();
+    const next = new Date(now.getFullYear()+1,0,1);
+    setTimeout(() => {
+        try { checkInspectionYear(); } finally { scheduleInspectionMidnight(); }
+    }, Math.min(next.getTime()-now.getTime(), 86400000));
+}
+scheduleInspectionMidnight();
 setInterval(checkInspectionYear,30000);
 window.addEventListener('focus',checkInspectionYear);
 document.addEventListener('visibilitychange',()=>{if (!document.hidden) checkInspectionYear()});
@@ -13098,6 +13178,10 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
             mapSaveInProgress = true;
             const linked = currentMapViewFileHandle;
             const baseline = mapFileVersion;
+            // Two unsaved MAPs can both have null handles and versions.
+            const originalResults = window.lastBulkSearchResults;
+            const sameMap = () => originalResults === window.lastBulkSearchResults &&
+                linked === currentMapViewFileHandle && baseline === mapFileVersion;
             let writable;
             try {
                 let handle = saveAs ? null : linked;
@@ -13119,6 +13203,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
                     showMapNotification('MAP copy downloaded', '#6f42c1');
                     return;
                 }
+                if (!sameMap()) return;
                 const same = linked && (handle === linked || await handle.isSameEntry(linked));
                 let expected = baseline;
                 if (!same) {
@@ -13133,11 +13218,11 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
                 await writable.write(jsonString);
                 // Writes are staged until close. Abort if another editor saved during the write.
                 await checkMapFileVersion(handle, expected);
-                if (linked !== currentMapViewFileHandle || baseline !== mapFileVersion) throw new Error('The active MAP changed while saving.');
+                if (!sameMap()) throw new Error('The active MAP changed while saving.');
                 await writable.close();
                 writable = null;
                 const file = await handle.getFile();
-                if (linked !== currentMapViewFileHandle || baseline !== mapFileVersion) return;
+                if (!sameMap()) return;
                 mapFileVersion = {size:file.size, modified:file.lastModified, digest};
                 currentMapViewFileHandle = handle;
                 currentMapViewFileName = file.name;
@@ -13159,6 +13244,7 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
                 alert('No map data to save. Run a bulk lookup or load a save file first.');
                 return;
             }
+            checkInspectionYear();
             const jsonString = mapYearFileText(buildMapViewExportPayload());
             if (jsonString) await saveMapJson(jsonString, saveAs === true);
         }
@@ -14131,12 +14217,17 @@ inspectionYear: mapInspectionYear, inspectionHistory: mapInspectionHistory,
             const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
             const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const hasPVI = !!(pviDate && !isNaN(pviDate.getTime()) && pviDate.getFullYear() === year);
-            const hasCat1 = !!(cat1Date && !isNaN(cat1Date.getTime()) && cat1Date.getFullYear() === year);
-            const hasCat5 = !!(cat5Date && !isNaN(cat5Date.getTime()) && cat5Date.getFullYear() === year);
+            const resolvedBin = findMapBinForDevice(device, binHint);
+            const credit = (date, kind) => typeof mapInspectionHistory === 'undefined' ? date?.getFullYear() :
+                mapCategoryCreditYear(date, kind, resolvedBin, device.device_number);
+            const cat1Year = credit(cat1Date, 'cat1');
+            const cat5Year = credit(cat5Date, 'cat5');
+            const hasCat1 = !!(cat1Date && !isNaN(cat1Date.getTime()) && cat1Year === year);
+            const hasCat5 = !!(cat5Date && !isNaN(cat5Date.getTime()) && cat5Year === year);
             const typeCat5NotRequired = isDumbwaiter || isConveyor || isWheelchairLift || isHydraulic || isEscalator || isDismantled;
             const typePviNotRequired = isConveyor;
             const typeCat1NotRequired = isDismantled;
-            const resolvedBin = findMapBinForDevice(device, binHint);
+
 const applies = kind => mapBypassApplies(archive ? archive[kind+'Bypasses']?.[getMapTestBypassKey(resolvedBin,device.device_number)] : getMapDeviceTestBypass(kind,resolvedBin,device.device_number),year);
 const cat5Bypassed = !typeCat5NotRequired && applies('cat5');
 const cat1Bypassed = !typeCat1NotRequired && applies('cat1');
@@ -14145,8 +14236,8 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             const cat1BypassNote = cat1Bypassed && !archive ? getMapDeviceCat1BypassNote(resolvedBin, device.device_number) : '';
             const pviBypassNote = pviBypassed && !archive ? getMapDevicePviBypassNote(resolvedBin, device.device_number) : '';
             const cat5NotRequired = typeCat5NotRequired || cat5Bypassed;
-            const requiresCat5 = !isNotApplicable && !cat5NotRequired && cat5Date && !isNaN(cat5Date.getTime()) && (year - cat5Date.getFullYear()) >= 5;
-            const nextCat5DueYear = (!cat5NotRequired && cat5Date && !isNaN(cat5Date.getTime())) ? cat5Date.getFullYear() + 5 : null;
+            const requiresCat5 = !isNotApplicable && !cat5NotRequired && cat5Date && !isNaN(cat5Date.getTime()) && (year - cat5Year) >= 5;
+            const nextCat5DueYear = (!cat5NotRequired && cat5Date && !isNaN(cat5Date.getTime())) ? cat5Year + 5 : null;
             // Filing a CAT 5 resets the 5-year clock, so requiresCat5 turns false once it is done this year.
             const countsCat5ForYear = !!requiresCat5 || (hasCat5 && !cat5NotRequired && !isNotApplicable);
             return {
@@ -14168,6 +14259,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
                 pviBypassed,
                 pviBypassNote,
                 nextCat5DueYear,
+                cat1Year, cat5Year,
                 pviDate: pviDate && !isNaN(pviDate.getTime()) ? pviDate : null,
                 cat1Date: cat1Date && !isNaN(cat1Date.getTime()) ? cat1Date : null,
                 cat5Date: cat5Date && !isNaN(cat5Date.getTime()) ? cat5Date : null,
@@ -14363,8 +14455,8 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             return `
                 <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12px;margin-bottom:8px;">
                     <div><div style="opacity:0.6;margin-bottom:2px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;">PVI (${currentYear})</div>${pviHtml}</div>
-                    <div><div style="opacity:0.6;margin-bottom:2px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;">Cat1 (${currentYear})</div>${cat1Html}</div>
-                    <div><div style="opacity:0.6;margin-bottom:2px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;">Cat5 / Next</div><span>${cat5Html}</span></div>
+                    <div><div style="opacity:0.6;margin-bottom:2px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;">Cat1 (${currentYear})</div>${cat1Html}${testInfo.cat1Year && testInfo.cat1Year !== testInfo.cat1Date?.getFullYear() ? '<br><small>Credited to '+testInfo.cat1Year+' inspection</small>' : ''}</div>
+                    <div><div style="opacity:0.6;margin-bottom:2px;font-size:10px;text-transform:uppercase;letter-spacing:0.5px;">Cat5 / Next</div><span>${cat5Html}</span>${testInfo.cat5Year && testInfo.cat5Year !== testInfo.cat5Date?.getFullYear() ? '<br><small>Credited to '+testInfo.cat5Year+' inspection</small>' : ''}</div>
                 </div>
                 <div style="font-size:12px;margin-bottom:6px;padding:8px 10px;background:rgba(26,115,232,0.06);border:1px solid rgba(26,115,232,0.18);border-radius:6px;line-height:1.45;">
                     <span style="opacity:0.6;margin-right:4px;">Next test required:</span>${nextTestHtml}
@@ -14781,7 +14873,7 @@ if (mapBypassApplies(getMapDeviceTestBypass('cat5',findMapBinForDevice(device,bi
             const isDismantled = status.includes('DISMANTLED');
             if (isDumbwaiter || isConveyor || isWheelchairLift || isHydraulic || isEscalator || isDismantled) return false;
 const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
-            return !!(cat5Date && !isNaN(cat5Date.getTime()) && cat5Date.getFullYear() + 5 <= year);
+            return !!(cat5Date && !isNaN(cat5Date.getTime()) && mapCategoryCreditYear(cat5Date, 'cat5', findMapBinForDevice(device, binHint), device.device_number) + 5 <= year);
         }
 
         // CAT 5 due for a selected planning year:
@@ -14802,7 +14894,7 @@ if (mapBypassApplies(getMapDeviceTestBypass('cat5',findMapBinForDevice(device,bi
             if (isDumbwaiter || isConveyor || isWheelchairLift || isHydraulic || isEscalator || isDismantled) return false;
 const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (!cat5Date || isNaN(cat5Date.getTime())) return false;
-            const nextDueYear = cat5Date.getFullYear() + 5;
+            const nextDueYear = mapCategoryCreditYear(cat5Date, 'cat5', findMapBinForDevice(device, binHint), device.device_number) + 5;
             const currentYear = mapToday().getFullYear();
             if (year <= currentYear) return nextDueYear <= year;
             return nextDueYear === year;
@@ -14824,7 +14916,7 @@ if (mapBypassApplies(getMapDeviceTestBypass('cat5',findMapBinForDevice(device,bi
             if (isDumbwaiter || isConveyor || isWheelchairLift || isHydraulic || isEscalator || isDismantled) return null;
 const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             if (!cat5Date || isNaN(cat5Date.getTime())) return null;
-            return cat5Date.getFullYear() + 5;
+            return mapCategoryCreditYear(cat5Date, 'cat5', findMapBinForDevice(device, binHint), device.device_number) + 5;
         }
 
         function getMapBuildingCompletionFacts(group, year, binHint) {
@@ -15594,6 +15686,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 return;
             }
 
+            checkInspectionYear();
             const updateMap = window.lastBulkSearchResults;
             const stillActive = () => window.lastBulkSearchResults === updateMap;
             const refs = collectMapDobDeviceRefs();
@@ -15650,6 +15743,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 refs.forEach(ref => {
                     const fresh = freshByDevice[ref.deviceNumber];
                     if (!fresh) return;
+                    preserveMapJanuaryCredit(ref.bin, ref.device, fresh);
                     const changedDates = mergeDobDeviceRecord(ref.device, fresh);
                     if (changedDates.length > 0) {
                         dateUpdates += changedDates.length;
@@ -23530,16 +23624,17 @@ if (rolled) announceInspectionRollover(view,previous);
             const existing = completed[bin] || {};
             const suppliedSchedule = normalizeMapScheduleRecord(opts.scheduledDates || savedSchedule);
             const existingSchedule = normalizeMapScheduleRecord(existing.scheduledDates);
+            const scheduleScope = normalizeMapCompletedTestType(opts.scheduleScope) || completionType;
             const clearAllScheduled = !!opts.clearAllScheduled;
             const preliminaryLatest = getMapLatestCompletedDate(opts.completedDates);
             const completionYear = preliminaryLatest
                 ? mapScheduleDateYear(preliminaryLatest)
                 : (opts.timestamp ? new Date(Number(opts.timestamp)).getFullYear() : mapToday().getFullYear());
-            const capturePvi = clearAllScheduled || completionType === 'PVI' || completionType === 'Full' || completionType === 'Legacy';
-            const captureCategory = clearAllScheduled || completionType === 'Category' || completionType === 'Full' || completionType === 'Legacy';
+            const capturePvi = clearAllScheduled || scheduleScope === 'PVI' || scheduleScope === 'Full' || scheduleScope === 'Legacy';
+            const captureCategory = clearAllScheduled || scheduleScope === 'Category' || scheduleScope === 'Full' || scheduleScope === 'Legacy';
             // Unspecified/legacy dates have no type — capture (and clear) them with any completion
             // so the building leaves the Scheduled Test Dates list.
-            const captureGeneral = clearAllScheduled || !!completionType;
+            const captureGeneral = clearAllScheduled || !!scheduleScope;
             // Dates after the completion year stay on the active schedule so next year's
             // inspections are not retired when this year's test is marked complete.
             const capturedSchedule = {
@@ -23613,7 +23708,7 @@ if (rolled) announceInspectionRollover(view,previous);
             if (hasMapCompletedDates(completedDates)) entry.completedDates = completedDates;
             else delete entry.completedDates;
             completed[bin] = entry;
-            clearScheduledDatesForCompletion(bin, completionType, {
+            clearScheduledDatesForCompletion(bin, scheduleScope, {
                 keepAfterYear: completionYear,
                 clearAll: clearAllScheduled
             });
@@ -28426,7 +28521,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                     if (info.requiresCat1) {
                         addDobRow('category', device.cat1_latest_report_filed, 'CAT 1', device.device_number);
                     }
-                    if (!info.cat5NotRequired && mapDobDateIsInYear(device.cat5_latest_report_filed, targetYear)) {
+                    if (!info.cat5NotRequired && info.hasCat5) {
                         addDobRow('category', device.cat5_latest_report_filed, 'CAT 5', device.device_number);
                     }
                 }
@@ -28439,7 +28534,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
 
             const pviDeviceFacts = deviceFacts.filter(fact => fact.info.requiresPVI);
             const categoryDeviceFacts = deviceFacts.filter(fact =>
-                fact.info.requiresCat1 || (!fact.info.cat5NotRequired && mapDobDateIsInYear(fact.device.cat5_latest_report_filed, targetYear))
+                fact.info.requiresCat1 || (!fact.info.cat5NotRequired && fact.info.hasCat5)
             );
             groupedRows.forEach(row => {
                 if (row.type === 'pvi') {
@@ -28448,7 +28543,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                 } else if (row.type === 'category') {
                     row.allDevicesCompletedSameDay = categoryDeviceFacts.length > 0 && categoryDeviceFacts.every(fact => {
                         const cat1Matches = !fact.info.requiresCat1 || factDateMatches(fact, 'cat1_latest_report_filed', row.date);
-                        const cat5FiledThisYear = !fact.info.cat5NotRequired && mapDobDateIsInYear(fact.device.cat5_latest_report_filed, targetYear);
+                        const cat5FiledThisYear = !fact.info.cat5NotRequired && fact.info.hasCat5;
                         const cat5Matches = !cat5FiledThisYear || factDateMatches(fact, 'cat5_latest_report_filed', row.date);
                         return cat1Matches && cat5Matches;
                     });
@@ -28464,10 +28559,10 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const facts = getMapBuildingCompletionFacts(group, targetYear, bin);
             const deviceFacts = Array.isArray(facts.deviceFacts) ? facts.deviceFacts : [];
             const cat1PerformedCount = deviceFacts.filter(fact =>
-                fact.info.requiresCat1 && mapDobDateIsInYear(fact.device.cat1_latest_report_filed, targetYear)
+                fact.info.requiresCat1 && fact.info.hasCat1
             ).length;
             const cat5PerformedCount = deviceFacts.filter(fact =>
-                !fact.info.cat5NotRequired && mapDobDateIsInYear(fact.device.cat5_latest_report_filed, targetYear)
+                !fact.info.cat5NotRequired && fact.info.hasCat5
             ).length;
             const cat5DueCount = deviceFacts.filter(fact =>
                 mapDobDeviceCat5DueForSelectedYear(fact.device, targetYear, bin)
@@ -29680,8 +29775,8 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                         </div>
                         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;margin-bottom:8px;">
                             <div><div style="opacity:0.6;margin-bottom:2px;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">PVI (${currentYear})</div>${pviHtml}</div>
-                            <div><div style="opacity:0.6;margin-bottom:2px;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Cat1 (${currentYear})</div>${cat1Html}</div>
-                            <div><div style="opacity:0.6;margin-bottom:2px;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Cat5 / Next</div><span>${cat5Html}</span></div>
+                            <div><div style="opacity:0.6;margin-bottom:2px;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Cat1 (${currentYear})</div>${cat1Html}${testInfo.cat1Year && testInfo.cat1Year !== testInfo.cat1Date?.getFullYear() ? '<br><small>Credited to '+testInfo.cat1Year+' inspection</small>' : ''}</div>
+                            <div><div style="opacity:0.6;margin-bottom:2px;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;">Cat5 / Next</div><span>${cat5Html}</span>${testInfo.cat5Year && testInfo.cat5Year !== testInfo.cat5Date?.getFullYear() ? '<br><small>Credited to '+testInfo.cat5Year+' inspection</small>' : ''}</div>
                         </div>
                         <div style="font-size:13px;margin-bottom:6px;padding:8px 10px;background:rgba(26,115,232,0.06);border:1px solid rgba(26,115,232,0.18);border-radius:6px;line-height:1.45;">
                             <span style="opacity:0.6;margin-right:4px;">Next test required:</span>${nextTestHtml}
@@ -31944,9 +32039,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     testType: completionType,
                     source: 'Manual',
                     markedCompletedAt: existing.markedCompletedAt || Date.now(),
-                    // Manual completion removes this year's dates from the active schedule.
-                    // Dates already added for a later year stay scheduled.
-                    clearAllScheduled: true
+                    // A single completed inspection must not retire the other test.
+                    scheduleScope: selectedCompletionType
                 });
                 addMapActivity('Completed scheduled test', {
                     type: 'Completed',
@@ -38929,7 +39023,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
                             const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
-                            const hasCat1 = cat1Date && cat1Date.getFullYear() === currentYear;
+                            const hasCat1 = getMapDeviceReportTestInfo(device, currentYear, bin).hasCat1;
                             const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, bin);
                             
                             if (isCompleteForYear) complete++;
@@ -39048,6 +39142,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
             const additionalLocations = getAdditionalLocations();
             if (!buildingsWithCoords.length && !additionalLocations.some(loc => !mapJobRetiredBeforeView(loc))) {
                 mapContainer.innerHTML = '<p style="padding:20px">No locations with coordinates to display for this MAP year.</p>';
+                if (historicalMapYear) window.frameElement?.onMapReady?.();
                 return;
             }
 
@@ -39612,7 +39707,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
                         const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
-                        const hasCat1 = cat1Date && cat1Date.getFullYear() === currentYear;
+                        const hasCat1 = getMapDeviceReportTestInfo(device, currentYear, location.bin).hasCat1;
                         const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, location.bin);
                         
                         if (isCompleteForYear) complete++;
@@ -52336,13 +52431,13 @@ const mapPlanner = (() => {
         for (const [bin,tests] of byBin) {
             const current=getMapGroupForBin(bin)?.devices;
             // The archive defines the job roster. A later DOB refresh can supply a missing date.
-            const liveById=new Map((current || []).map(d=>[deviceId(d.device_number),d]));
+            const liveById=new Map((current || []).map(d=>[mapRosterId(d.device_number),d]));
             const facts=new Map();
             for (const r of tests) {
                 if (r.filed) continue;
                 const year=Number(r.d.slice(0,4));
                 const snapshot=mapInspectionHistory[year];
-                const devices=snapshot?.lastBulkSearchResults?.binGroups?.[bin]?.devices || current;
+                const devices=snapshot && !snapshot.datesOnly ? mapYearRoster(snapshot,bin)?.devices : current;
                 if (!Array.isArray(devices)) continue;
                 const active=devices.filter(mapDobDeviceIsActiveForCompletion);
                 const matched=[], missing=[];
@@ -52371,11 +52466,15 @@ const mapPlanner = (() => {
                             const parsed=parseMapInspectionDate(raw);
                             const value=/^\d{4}-/.test(raw) ? raw.slice(0,10) : parsed ? formatLocalDateInputValue(parsed) : '';
                             if (!id || !valid(value) || value>date) return '';
-                            const sameYear=value.slice(0,4)===r.d.slice(0,4);
-                            const yearEndFiling=kind!=='pvi' && value>=r.d && value<=r.due;
-                            return sameYear || yearEndFiling ? value : '';
+                            const filingYear=Number(value.slice(0,4));
+                            if (kind==='pvi') return filingYear===year ? value : '';
+                            const credit=mapCategoryCreditYear(new Date(value+'T12:00:00'),kind,bin,id,mapInspectionHistory);
+                            if (credit!==year) return '';
+                            return filingYear===year || (value>=r.d && value<=r.due) ? value : '';
                         };
-                        const stamp=evidenceDate(device) || (snapshot ? evidenceDate(liveById.get(id)) : '');
+                        const saved=kind!=='pvi' && savedMapJanuaryCredit(snapshot,bin,id,kind);
+                        const stamp=evidenceDate(device) || (saved && evidenceDate({[field]:saved})) ||
+                            (snapshot ? evidenceDate(liveById.get(mapRosterId(id))) : '');
                         const accepted=!!stamp;
                         if (accepted) matched.push(stamp);
                         else missing.push({device:id,kind});

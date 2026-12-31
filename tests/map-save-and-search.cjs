@@ -174,6 +174,18 @@ async function checkSave() {
     assert.equal(copy,'last');
     assert.equal(disk,'else','saving a new copy preserves the external changes');
     assert.equal(ctx.currentMapViewFileName,'copy.json');
+
+    // An unlinked lookup replaces another unlinked lookup during a staged save.
+    ctx.currentMapViewFileHandle=null;
+    vm.runInContext('mapFileVersion=null',ctx);
+    ctx.window.lastBulkSearchResults={map:'A'};
+    ctx.confirm=()=>true;
+    ctx.window.showSaveFilePicker=async()=>handle;
+    during=()=>{ ctx.window.lastBulkSearchResults={map:'B'}; };
+    await ctx.saveMapJson('Map A',true);
+    assert.equal(disk,'else');
+    assert.equal(ctx.currentMapViewFileHandle,null);
+    assert.match(alerts.pop(),/active MAP changed/);
 }
 
 async function checkSearch() {

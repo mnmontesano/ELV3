@@ -4,7 +4,7 @@ const html=require('node:fs').readFileSync('index.html','utf8');
 const start=html.indexOf('    function applyDobEvidence(rows,date)');
 const end=html.indexOf('    // Match a schedule',start);
 if(start<0||end<0)throw Error('Missing tracker reconciliation');
-const source=html.slice(start,end);
+const source=html.slice(html.indexOf('function mapYearRoster('),html.indexOf('function inspectionArchiveRows('))+html.slice(start,end);
 const check=(condition,message)=>{if(!condition)throw Error(message)};
 const mkDevice=(id,overrides={})=>({
     device_number:id,periodic_latest_inspection:'2026-02-10',
@@ -52,7 +52,7 @@ check(run([mkDevice('TEST-A',{periodic_latest_inspection:''})],mkRow('category')
 check(run([mkDevice('TEST-A',{cat1_latest_report_filed:'2027-01-01'})]).state==='review','future filing is not counted');
 console.log('Unspecified DOB filing regression checks passed');
 
-const frozen={2025:{lastBulkSearchResults:{binGroups:{3418263:{devices:[mkDevice('TEST-A',{cat1_latest_report_filed:''})]}}}}};
+const frozen={2025:{completed:{3418263:{completedDates:{category:['2025-12-20']}}},lastBulkSearchResults:{binGroups:{3418263:{devices:[mkDevice('TEST-A',{cat1_latest_report_filed:''})]}}}}};
 const december=()=>mkRow('cat1',{d:'2025-12-20',due:'2026-01-10'});
 const updated=stamp=>[mkDevice('TEST-A',{cat1_latest_report_filed:stamp})];
 check(run(updated('2026-01-02'),december(),frozen).filed==='2026-01-02','January filing within window');

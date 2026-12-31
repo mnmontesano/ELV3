@@ -11,6 +11,7 @@ const deviceId=v=>v,parseMapInspectionDate=()=>null,valid=s=>!!s,fmt=s=>s,isArch
 const labels={pvi:'PVI',general:'Unspecified',cat1:'CAT 1'}, stages={review:'Needs review',late:'Overdue',filed:'Filed'};
 const archiveKey=r=>JSON.stringify([r.bin,r.lane,r.d,r.kind,r.device]);
 const escapeMapSuggestionHtml=s=>String(s).replaceAll('<','&lt;').replaceAll('>','&gt;');
+${block('function mapYearRoster(', 'function inspectionArchiveRows(')}
 ${block('    function applyDobEvidence(rows,date)','    // Match a schedule')}
 ${block('    function filingUpdates(before,after)','    function syncDob(before)')}
 ${block('        function renderDobFilingChanges(','        function showDobInfoUpdateChangesModal(')}

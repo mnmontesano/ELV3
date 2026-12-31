@@ -243,3 +243,12 @@ assert.equal(completedStore.b3.completedDates, undefined);
 assert.deepEqual(plain(completedStore.b3.scheduledDates).pvi, ['2026-10-10'], 'scheduled dates are still recorded when no completed date is given');
 
 console.log('MAP completed dates replace scheduled dates and support multiple dates per test.');
+
+assert.match(html,/scheduleScope: selectedCompletionType/);
+for (const [scope,done,other] of [['PVI','pvi','category'],['Category','category','pvi']]) {
+    completedStore={};
+    context.setTestDates({demo:{[done]:['2026-04-02'],[other]:['2026-10-07','2027-01-22']}});
+    context.saveMapCompletedEntry('demo',{testType:scope,scheduleScope:scope,completedDates:{[done]:['2026-04-02']},source:'Manual'});
+    assert.deepEqual(plain(context.getTestDates().demo[other]),['2026-10-07','2027-01-22']);
+    assert.deepEqual(plain(context.getTestDates().demo[done]),[]);
+}
