@@ -24,6 +24,9 @@ function load(names,indent=8) {
 load('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice parseMapInspectionDate mapDobDeviceIsActiveForCompletion getMapBuildingCompletionFacts getMapDeviceReportTestInfo mapDobGroupHasCurrentYearCompletion autoCompleteMapBuildingsFromDobData reconcileMapScheduledDatesWithDob');
 load('getMapCompleted setMapCompleted normalizeMapCompletedTestType normalizeMapCompletedDatesRecord normalizeMapScheduleRecord normalizeMapScheduleType getMapScheduleDates normalizeMapDateList getMapLatestCompletedDate hasMapCompletedDates mergeMapCompletedDates saveMapCompletedEntry getMapCompletedTestLabel clearScheduledDatesForCompletion mapScheduleDatesThroughYear mapScheduleDatesAfterYear mapScheduleDateYear getMapCompletionDateLanes');
 load('getUnscheduledMapJobRecords selectUnscheduledMapJobs mapJobRetiredBeforeView isRemovedFromMapJob filterMapScheduleDatesForMapYear getTestDatesForBin mapViewGetCompletedEntry mapAnnualTestCoverage getMapSavedTestCompletionForYear mapBuildingCountsCompletedOnDisplayedMap');
+group.devices[0].map_not_applicable=true;
+assert.equal(c.getUnscheduledMapJobRecords().length,0);
+delete group.devices[0].map_not_applicable;
 const reconcile=()=>c.autoCompleteMapBuildingsFromDobData([bin]);
 reconcile();
 assert.equal(c.mapCompleted[bin].completionType,'Full');
@@ -86,4 +89,35 @@ async function refresh(){
     c.resetMapForNewLookup();
     for(const value of [c.mapTestDates,c.mapCompleted,c.mapNotes,c.loaded]) assert.equal(Object.keys(value).length,0);
 }
-refresh().then(()=>console.log('MAP integrity checks passed')).catch(e=>{console.error(e);process.exitCode=1});
+function checkYearEdits(){
+    const editor={id:'mapNote_'+bin,dataset:{noteYear:'2026'},value:'December draft'};
+    Object.assign(c,{mapNotesYear:2026,mapNotes:{},mapNotesByYear:{2027:{[bin]:'January'}},
+        getMapDisplayedCalendarYear:()=>2027,isMapFutureYearView:()=>true,document:{
+            querySelectorAll:()=>[editor],getElementById:id=>id==='mapBulkNoteInput'?{value:'New'}:editor
+        },mapMonthLabels:{},mapDeadlines:{},mapFavorites:{},mapHidden:{},mapInProcess:{},mapHold:{},mapDeviceMonitors:{},
+        getMapTablePlanningAddress:()=>'',setMapTableFlagEntry:noop,setMapAddressCode:noop,
+        getMapSelectedBuildingSummaries:()=>[{bin}],refreshMapAfterBulkChange:noop});
+    load('setMapNoteForYear getMapNoteForYear getMapDisplayedNote updateDisplayedMapNote syncMapNoteDraftsFromDom commitMapTablePlanningRow clearMapScheduledDatesForBinType');
+    c.syncMapNoteDraftsFromDom();
+    assert.equal(c.mapNotes[bin],'December draft');
+    assert.equal(c.getMapDisplayedNote(bin),'January');
+    editor.dataset.noteYear='2027';
+    const prior=c.mapCompleted[bin]={completionType:'Full'};
+    c.commitMapTablePlanningRow({bin,changedFields:new Set(['note']),values:{note:'Table',scheduledPviDates:[],scheduledCategoryDates:[],scheduledGeneralDates:[]}});
+    assert.equal(c.mapCompleted[bin],prior);
+    assert.equal(editor.value,'Table');
+    load('applyBulkNote',12);
+    c.applyBulkNote('append');
+    c.syncMapNoteDraftsFromDom();
+    assert.equal(c.getMapDisplayedNote(bin),'Table\nNew');
+    assert.equal(c.mapNotes[bin],'December draft');
+    c.mapTestDates[bin]={category:['2026-11-01','2027-11-01','2028-11-01']};
+    c.clearMapScheduledDatesForBinType(bin,'category',{year:2027,quiet:true});
+    assert.equal(c.mapTestDates[bin].category.join(),'2026-11-01,2028-11-01');
+    load('removeLocation',4);
+    Object.assign(c,{records:{[bin]:[{}]},hiddenFilings:new Map([['a',[bin]],['b',['7654321']]]),references:new Map(),closePlanner:noop});
+    c.removeLocation(bin);
+    assert.equal(c.records[bin],undefined);
+    assert.deepEqual([...c.hiddenFilings.keys()],['b']);
+}
+refresh().then(checkYearEdits).then(()=>console.log('MAP integrity checks passed')).catch(e=>{console.error(e);process.exitCode=1});

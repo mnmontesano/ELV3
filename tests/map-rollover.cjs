@@ -79,6 +79,12 @@ check(inspectionArchiveRows(old,2026).find(r=>r.name.includes('1234567')).appoin
 check(inspectionArchiveRows(old,2026).find(r=>r.name.includes('1234568')).missing.length===2,'outstanding');
 check(mapDobDeviceCat5DueForSelectedYear(d,2027,'1234567'),'CAT 5');
 check(formatLocalDateInputValue(getMapDeviceTestingReadyDate(d))==='2027-03-21','spacing');
+const findAdditionalLocationByCompletionKey=()=>null;
+const former=v.lastBulkSearchResults.binGroups[1234567];
+delete v.lastBulkSearchResults.binGroups[1234567];
+check(!collect('2027-01-02').some(r=>r.bin==='1234567'),'removed building must stay out of current reminders');
+check(old.completed[1234567],'removal preserves historical evidence');
+v.lastBulkSearchResults.binGroups[1234567]=former;
 const filing=collect('2027-01-02').find(r=>r.d==='2026-12-20');
 check(filing && filing.confirmed && filing.due==='2027-01-10' && !filing.filed,'open December filing');
 records={1234567:[{d:'2026-12-20',lane:'category',kind:'cat1',device:'1P1',filed:'2027-01-02'}]};
