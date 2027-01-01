@@ -68,7 +68,7 @@ function checkDeviceReportYear() {
     let modal;
     const empty=()=>'',no=()=>false;
     const ctx=vm.createContext({
-        Date, mapToday:()=>new Date(2026,11,30), mapFutureYearView:null, MAP_SCHEDULE_FUTURE_YEARS:5,
+        MAP_ANNUAL_TEST_GAP_DAYS:91, mapManualSpacingDates:()=>[], Date, mapToday:()=>new Date(2026,11,30), mapFutureYearView:null, MAP_SCHEDULE_FUTURE_YEARS:5,
         window:{}, document:{getElementById:()=>null,createElement:()=>({style:{},dataset:{},addEventListener(){}}),
             body:{appendChild(el){modal=el;}}},
         setMapSchedulePlanningYear(){}, updateMapFutureYearControls(){}, enableDeviceDetailModalDrag(){},
@@ -84,7 +84,7 @@ function checkDeviceReportYear() {
     });
     const yearHelpers=helpers('getMapInspectionCalendarYear getMapDisplayedCalendarYear isMapFutureYearView toggleMapFutureYearView');
     const completionHelpers=helpers('getMapDeviceReportTestInfo getMapDeviceReportPendingTests mapDobDeviceIsActiveForCompletion getMapBuildingCompletionFacts mapDobGroupHasCurrentYearCompletion');
-    const reportHelpers=helpers('formatMapAnnualTestStatusHtml getMapDeviceReportNextTestAvailability showDeviceDetailModal renderMapDeviceReportBodyHtml');
+    const reportHelpers=helpers('mapDeviceReadiness getMapDeviceTestingReadyDate mapDiffLocalDays startOfMapLocalDay formatMapAnnualTestStatusHtml getMapDeviceReportNextTestAvailability showDeviceDetailModal renderMapDeviceReportBodyHtml');
     vm.runInContext([dates,yearHelpers,completionHelpers,reportHelpers].join('\n'),ctx);
     const buildingDone=()=>ctx.mapDobGroupHasCurrentYearCompletion(group,ctx.getMapDisplayedCalendarYear(),'1234567');
     function report(source) {

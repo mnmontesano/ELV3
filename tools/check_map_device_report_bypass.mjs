@@ -65,7 +65,7 @@ vm.runInContext([
     sliceBetween('function mapBypassApplies(', 'function partitionInspectionYear('),
     sliceBetween('        function normalizeImportedTestBypasses(rawBypasses, label) {', '        function normalizeImportedNoTestByJuneDisregarded(rawDisregarded) {'),
     sliceBetween('        function getMapTestBypassConfig(kind) {', '        function syncMapNoteDraft(bin, value) {'),
-    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportNextTestAvailability(testInfo, today) {')
+    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportNextTestAvailability(')
 ].join('\n'), context);
 
 function device(extra) {

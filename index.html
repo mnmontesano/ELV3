@@ -14404,7 +14404,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             return '<span style="color:#888;font-style:italic;">Not required</span>';
         }
 
-        function getMapDeviceReportNextTestAvailability(testInfo, today) {
+        function getMapDeviceReportNextTestAvailability(testInfo, today, device, bin) {
             const pending = getMapDeviceReportPendingTests(testInfo);
             const dayStart = today || mapToday();
             dayStart.setHours(0, 0, 0, 0);
@@ -14414,27 +14414,13 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             if (pending.length === 0) {
                 return { pending: [], nextTest: null, availableDate: null, daysUntil: null, isAvailableNow: true };
             }
-            let mostRecent = null;
-            if (testInfo.isDismantled) {
-                mostRecent = testInfo.pviDate;
-            } else {
-                const allD = [testInfo.pviDate, testInfo.cat1Date, testInfo.cat5Date].filter(Boolean);
-                mostRecent = allD.length ? new Date(Math.max(...allD.map(d => d.getTime()))) : null;
-            }
-            let availableDate = null;
-            let daysUntil = 0;
-            if (mostRecent) {
-                availableDate = new Date(mostRecent);
-                availableDate.setDate(availableDate.getDate() + 91);
-                availableDate.setHours(0, 0, 0, 0);
-                daysUntil = Math.max(0, Math.ceil((availableDate - dayStart) / (1000 * 60 * 60 * 24)));
-            }
+            const readiness = mapDeviceReadiness(device, bin, testInfo, dayStart);
             return {
                 pending,
                 nextTest: pending[0],
-                availableDate,
-                daysUntil,
-                isAvailableNow: !mostRecent || daysUntil <= 0
+                availableDate: readiness.eligibleDate,
+                daysUntil: Math.max(0, readiness.daysUntil ?? 0),
+                isAvailableNow: readiness.isReady
             };
         }
 
@@ -14447,7 +14433,7 @@ const pviBypassed = !typePviNotRequired && applies('pvi');
             const binHint = opts.bin || (device && device.bin) || '';
             const testInfo = getMapDeviceReportTestInfo(device, currentYear, binHint);
             const pending = getMapDeviceReportPendingTests(testInfo);
-            const nextTestAvailability = getMapDeviceReportNextTestAvailability(testInfo, new Date(today.getTime()));
+            const nextTestAvailability = getMapDeviceReportNextTestAvailability(testInfo, new Date(today.getTime()), device, binHint);
             const statusUp = String(device.device_status || '').toUpperCase();
             const isRemoved = testInfo.isRemoved;
             const fmt = d => d ? d.toLocaleDateString() : '—';
@@ -26406,8 +26392,11 @@ if (rolled) announceInspectionRollover(view,previous);
                 if (timeframe) return parseMapInspectionDate(timeframe.endDate);
             }
             // A DOB promotion to Full must never lend one test's timestamp to the other.
-            const dates = getMapManualTestDates(getMapCompleted()[bin], lane)
-                .filter(date => mapScheduleDateYear(date) === year);
+            // A late completion stays on the dashboard after its year is archived.
+            const dates = [
+                ...getMapManualTestDates(mapInspectionHistory[year]?.completed?.[bin], lane),
+                ...getMapManualTestDates(getMapCompleted()[bin], lane)
+            ].filter(date => mapScheduleDateYear(date) === year).sort();
             return dates.length ? parseMapInspectionDate(dates[dates.length - 1]) : null;
         }
 
@@ -29199,6 +29188,33 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             return readyDate;
         }
 
+        function mapManualSpacingDates(bin, lane, year, proposed) {
+            return [
+                ...(proposed ?? getMapManualTestDates(getMapCompleted()[bin], lane)),
+                ...getMapManualTestDates(mapInspectionHistory[year - 1]?.completed?.[bin], lane)
+            ];
+        }
+
+        // Use the same opposite-test evidence as scheduling. The waiting period
+        // crosses January 1 even though completion credit belongs to one year.
+        function mapDeviceReadiness(device, bin, info, today) {
+            let eligibleDate = getMapDeviceTestingReadyDate(device);
+            const include = lane => {
+                for (const value of mapManualSpacingDates(bin, lane, today.getFullYear())) {
+                    const ready = parseMapInspectionDate(value);
+                    if (!ready || ready > today) continue;
+                    ready.setDate(ready.getDate() + MAP_ANNUAL_TEST_GAP_DAYS);
+                    if (!eligibleDate || ready > eligibleDate) eligibleDate = ready;
+                }
+            };
+            if (info.requiresPVI && !info.hasPVI) include('category');
+            if ((info.requiresCat1 && !info.hasCat1) || (info.requiresCat5 && !info.hasCat5)) include('pvi');
+            const daysUntil = eligibleDate ? mapDiffLocalDays(today, eligibleDate) : null;
+            const mostRecentTest = eligibleDate ? new Date(eligibleDate) : null;
+            if (mostRecentTest) mostRecentTest.setDate(mostRecentTest.getDate() - MAP_ANNUAL_TEST_GAP_DAYS);
+            return { eligibleDate, mostRecentTest, daysUntil, isReady: daysUntil === null || daysUntil <= 0 };
+        }
+
         function getMapScheduledReadinessWarning(bin, type, dateStr, proposedOtherDates, proposedManualDates) {
             const normalizedType = normalizeMapScheduleType(type);
             if (normalizedType !== 'pvi' && normalizedType !== 'category') return null;
@@ -29211,10 +29227,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const gap = typeof MAP_ANNUAL_TEST_GAP_DAYS === 'number' ? MAP_ANNUAL_TEST_GAP_DAYS : 91;
             const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
             const year = scheduledDate.getFullYear();
-            const manual = new Set([
-                ...(proposedManualDates ?? getMapManualTestDates(getMapCompleted()[bin], other)),
-                ...getMapManualTestDates(mapInspectionHistory[year - 1]?.completed?.[bin], other)
-            ]);
+            const manual = new Set(mapManualSpacingDates(bin, other, year, proposedManualDates));
             for (const otherDate of new Set([...manual, ...otherDates])) {
                 const booked = parseMapInspectionDate(otherDate);
                 if (!booked) continue;
@@ -29698,6 +29711,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const activeDeviceCount = countMapJobDevices(devices);
             const currentYear = getMapDisplayedCalendarYear();
             const today = mapToday(); today.setHours(0,0,0,0);
+            const readinessKey = reportBin || getAdditionalLocationCompletionKey(group);
             const binLabel = reportBin ? (`BIN ${reportBin}`) : 'Additional location';
             const binForJs = String(reportBin || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
@@ -29705,51 +29719,8 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                 return getMapDeviceReportTestInfo(device, currentYear, reportBin);
             };
 
-                const getDeviceReportPendingTests = function(testInfo) {
-                const pending = [];
-                if (testInfo && testInfo.isNotApplicable) return pending;
-                if (!testInfo.isRemoved) {
-                    if (testInfo.requiresPVI && !testInfo.hasPVI) pending.push('PVI');
-                    if (testInfo.requiresCat1 && !testInfo.hasCat1) pending.push('CAT 1');
-                    if (testInfo.requiresCat5 && !testInfo.hasCat5) pending.push('CAT 5');
-                }
-                return pending;
-            };
-
-            const getDeviceReportNextTestAvailability = function(device, testInfo) {
-                const pending = getDeviceReportPendingTests(testInfo);
-                if (testInfo.isRemoved || testInfo.isNotApplicable) {
-                    return { pending: [], nextTest: null, availableDate: null, daysUntil: null, isAvailableNow: false };
-                }
-                if (pending.length === 0) {
-                    return { pending: [], nextTest: null, availableDate: null, daysUntil: null, isAvailableNow: true };
-                }
-
-                let mostRecent = null;
-                if (testInfo.isDismantled) {
-                    mostRecent = testInfo.pviDate;
-                } else {
-                    const allD = [testInfo.pviDate, testInfo.cat1Date, testInfo.cat5Date].filter(Boolean);
-                    mostRecent = allD.length ? new Date(Math.max(...allD.map(d => d.getTime()))) : null;
-                }
-
-                let availableDate = null;
-                let daysUntil = 0;
-                if (mostRecent) {
-                    availableDate = new Date(mostRecent);
-                    availableDate.setDate(availableDate.getDate() + 91);
-                    availableDate.setHours(0, 0, 0, 0);
-                    daysUntil = Math.max(0, Math.ceil((availableDate - today) / (1000 * 60 * 60 * 24)));
-                }
-
-                return {
-                    pending,
-                    nextTest: pending[0],
-                    availableDate,
-                    daysUntil,
-                    isAvailableNow: !mostRecent || daysUntil <= 0
-                };
-            };
+            const getDeviceReportNextTestAvailability = (device, info) =>
+                getMapDeviceReportNextTestAvailability(info, today, device, readinessKey);
 
             const activeReportDevices = devices.filter(device => {
                 const info = getDeviceReportTestInfo(device);
@@ -29836,22 +29807,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                 rows = '<div style="text-align:center;opacity:0.6;padding:20px;font-size:13px;">No devices found for this building.</div>';
             } else {
                 const getDeviceReportDaysUntilEligible = function(device) {
-                    const statusText = (device.device_status || '').toUpperCase();
-                    if (statusText.includes('REMOVED') || statusText.includes('DELETED')) return 0;
-
-                    const pviDate  = parseMapInspectionDate(device.periodic_latest_inspection);
-                    const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
-                    const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
-                    const isDismantled = statusText.includes('DISMANTLED');
-                    const mostRecent = isDismantled
-                        ? pviDate
-                        : [pviDate, cat1Date, cat5Date].filter(Boolean).reduce((latest, date) => !latest || date > latest ? date : latest, null);
-
-                    if (!mostRecent) return 0;
-                    const eligible = new Date(mostRecent);
-                    eligible.setDate(eligible.getDate() + 91);
-                    eligible.setHours(0,0,0,0);
-                    return Math.max(0, Math.ceil((eligible - today) / (1000*60*60*24)));
+                    return getDeviceReportNextTestAvailability(device, getDeviceReportTestInfo(device)).daysUntil ?? 0;
                 };
 
                 const getDeviceReportSortRank = function(device) {
@@ -29894,7 +29850,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                     const hasCat1 = testInfo.hasCat1;
                     const hasCat5 = testInfo.hasCat5;
 
-                    const pending = getDeviceReportPendingTests(testInfo);
+                    const pending = getMapDeviceReportPendingTests(testInfo);
                     const nextTestAvailability = getDeviceReportNextTestAvailability(device, testInfo);
 
                     let nextTestHtml = '';
@@ -32883,7 +32839,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         });
                     }
 
-                    const availability = getMapDeviceReportNextTestAvailability(testInfo, new Date(today.getTime()));
+                    const availability = getMapDeviceReportNextTestAvailability(testInfo, new Date(today.getTime()), device, bin);
                     if (availability.isAvailableNow && !wouldBeNoCurrentYearTest) {
                         const missingSchedules = [];
                         const needsPvi = testInfo.requiresPVI && !testInfo.hasPVI;
@@ -39361,36 +39317,17 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             if (isRemoved) return;
                             
                             const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
-                            const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
-                            const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                             const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
-                            const hasCat1 = getMapDeviceReportTestInfo(device, currentYear, bin).hasCat1;
+                            const testInfo = getMapDeviceReportTestInfo(device, currentYear, bin);
+                            const hasCat1 = testInfo.hasCat1;
                             const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, bin);
                             
                             if (isCompleteForYear) complete++;
                             else incomplete++;
                             
-                            // Calculate 91-day testing eligibility
-                            let mostRecentTest;
-                            if (isDismantled) {
-                                mostRecentTest = pviDate;
-                            } else {
-                                const allDates = [pviDate, cat1Date, cat5Date].filter(d => d !== null);
-                                mostRecentTest = allDates.length > 0 ? new Date(Math.max(...allDates.map(d => d.getTime()))) : null;
-                            }
-                            
-                            let isReady = true;
-                            let eligibleDate = null;
-                            let daysUntil = null;
-                            
-                            if (mostRecentTest) {
-                                eligibleDate = new Date(mostRecentTest);
-                                eligibleDate.setDate(eligibleDate.getDate() + 91);
-                                eligibleDate.setHours(0, 0, 0, 0);
-                                daysUntil = Math.ceil((eligibleDate - today) / (1000 * 60 * 60 * 24));
-                                isReady = daysUntil <= 0;
-                            }
-                            
+                            const { mostRecentTest, isReady, eligibleDate, daysUntil } =
+                                mapDeviceReadiness(device, bin, testInfo, today);
+
                             const deviceInfo = {
                                 number: device.device_number,
                                 type: device.device_type || 'Unknown',
@@ -40045,36 +39982,17 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         if (isRemoved) return;
                         
                         const pviDate = parseMapInspectionDate(device.periodic_latest_inspection);
-                        const cat1Date = parseMapInspectionDate(device.cat1_latest_report_filed);
-                        const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         const hasPVI = pviDate && pviDate.getFullYear() === currentYear;
-                        const hasCat1 = getMapDeviceReportTestInfo(device, currentYear, location.bin).hasCat1;
+                        const testInfo = getMapDeviceReportTestInfo(device, currentYear, location.bin);
+                        const hasCat1 = testInfo.hasCat1;
                         const isCompleteForYear = mapDobDeviceHasRequiredCurrentYearCompletion(device, currentYear, location.bin);
                         
                         if (isCompleteForYear) complete++;
                         else incomplete++;
                         
-                        // Calculate 91-day testing eligibility
-                        let mostRecentTest;
-                        if (isDismantled) {
-                            mostRecentTest = pviDate;
-                        } else {
-                            const allDates = [pviDate, cat1Date, cat5Date].filter(d => d !== null);
-                            mostRecentTest = allDates.length > 0 ? new Date(Math.max(...allDates.map(d => d.getTime()))) : null;
-                        }
-                        
-                        let isReady = true;
-                        let eligibleDate = null;
-                        let daysUntil = null;
-                        
-                        if (mostRecentTest) {
-                            eligibleDate = new Date(mostRecentTest);
-                            eligibleDate.setDate(eligibleDate.getDate() + 91);
-                            eligibleDate.setHours(0, 0, 0, 0);
-                            daysUntil = Math.ceil((eligibleDate - today) / (1000 * 60 * 60 * 24));
-                            isReady = daysUntil <= 0;
-                        }
-                        
+                        const { mostRecentTest, isReady, eligibleDate, daysUntil } =
+                            mapDeviceReadiness(device, getAdditionalLocationCompletionKey(location), testInfo, today);
+
                         const deviceInfo = {
                             number: device.device_number,
                             type: device.device_type || 'Unknown',
