@@ -56,8 +56,8 @@ assert.match(hiddenCount, /!completedStaysVisible/);
 
 const storage = new Map();
 const context = {
-    mapToday: () => new Date(),
-    getMapDisplayedCalendarYear: () => new Date().getFullYear(),
+    mapToday: () => new Date(2026, 11, 31),
+    getMapDisplayedCalendarYear: () => 2026,
     isMapFutureYearView: () => false,
     console,
     localStorage: {
@@ -105,7 +105,7 @@ vm.createContext(context);
 vm.runInContext([
     sliceBetween('function mapBypassApplies(', 'function partitionInspectionYear('),
     sliceBetween('        function getMapTestBypassConfig(kind) {', '        function syncMapNoteDraft(bin, value) {'),
-    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportNextTestAvailability(testInfo, today) {'),
+    sliceBetween('        function getMapDeviceReportTestInfo(device, currentYear, binHint, archive) {', '        function getMapDeviceReportNextTestAvailability('),
     sliceBetween('        function mapDobDeviceIsActiveForCompletion(device) {', '        function getMapNextRequiredTestLabel(device, year, binHint) {'),
     sliceBetween('        function shouldHideCompletedAdditionalLocation(location) {', '        function getMapCompletionKeyDisplayLabel(key) {'),
     sliceBetween('        function mapBinStillNeedsCat5InCurrentView(bin) {', '        function isBuildingVisibleInCurrentMapFilters(building) {')
