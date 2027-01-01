@@ -73,7 +73,18 @@ check(!mapBypassApplies(old.cat1Bypasses[key],2027) && mapBypassApplies(old.pviB
 check(!mapDobDeviceCat5DueForSelectedYear(d,2026,'1234567'),'CAT 5 prior year');
 check(!Object.keys(v.completed).length && Object.keys(old.completed).length===3,'reset');
 check(getMapScheduleDates(v.testDates[1234567]).join()==='2027-01-20,2027-05-01,2028-01-20','future schedule');
-check(!v.notes[1234567] && v.notesByYear[2026][1234567]==='Call ahead','archive notes without copying into active year');
+check(v.notes[1234567]==='[From 2026]'+String.fromCharCode(10)+'Call ahead' && v.notesByYear[2026][1234567]==='Call ahead','copy notes with source year');
+const migrated=structuredClone(v);
+delete migrated.notesCarriedYear;
+migrated.notes[1234567]='Gate code changed';
+migrated.notesByYear[2026][9999999]='Deleted building';
+partitionInspectionYear(migrated,2027);
+check(migrated.notes[1234567]===['Gate code changed','','[From 2026]','Call ahead'].join(String.fromCharCode(10)) &&
+    !migrated.notes[9999999],'existing new year note and active buildings only');
+delete migrated.notes[1234567];
+const reopenedNotes=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(migrated))));
+partitionInspectionYear(reopenedNotes,2027);
+check(!reopenedNotes.notes[1234567] && reopenedNotes.inspectionHistory[2026].notes[1234567]==='Call ahead','note deletion persists');
 v.notes[1234567]='new';
 check(old.notes[1234567]==='Call ahead','notes isolated');
 check(v.pviBypasses[key] && !v.cat1Bypasses[key] && old.cat1Bypasses[key],'bypass');
@@ -104,6 +115,25 @@ liveDevice.cat1_latest_report_filed='2027-01-02';
 records={1234567:[{d:'2027-01-01',lane:'category',kind:'cat1',device:'1P1',filed:''}]};
 check(!collect('2027-01-02').find(r=>r.d==='2027-01-01').dob,'January reminder must stay open');
 records={};
+{
+    const incoming={cat1_latest_report_filed:'2027-01-02',cat5_latest_report_filed:'2026-12-30',periodic_latest_inspection:'2026-12-31'};
+    check(!preserveMapDobEvidence('1234568',liveDevice,incoming).length,'no match in different building');
+    const updates=preserveMapDobEvidence('1234567',liveDevice,incoming);
+    check(updates.length===3 && updates.every(row=>row.archiveYear===2026),'report all archived updates');
+    check(!preserveMapDobEvidence('1234567',liveDevice,incoming).length,'repeat refresh is quiet');
+    const saved=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(v))));
+    const copy=inspectionMapCopy(saved.inspectionHistory[2026],2026);
+    const archivedDevice=copy.lastBulkSearchResults.binGroups[1234567].devices[0];
+    check(Object.keys(incoming).every(field=>archivedDevice[field]===incoming[field]),'archived MAP dates survive save');
+    check(old.lastBulkSearchResults.binGroups[1234567].devices[0].periodic_latest_inspection==='2026-12-20','original snapshot intact');
+    historicalMapYear=2026;
+    for (const [key,value] of Object.entries(copy.archiveJanuaryDates)) historicalDobDates.set(key,value);
+    const facts=getMapDeviceReportTestInfo(archivedDevice,2026,'1234567',copy);
+    check(facts.hasCat1 && facts.hasCat5 && facts.hasPVI,'archived device shows credit including January');
+    historicalMapYear=0;
+    historicalDobDates.clear();
+    delete old.dobCredits;
+}
 const reread=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(v))));
 check(mapCategoryCreditYear(parseMapInspectionDate('2027-01-02'),'cat1','1234567','1P1',reread.inspectionHistory)===2026,'credit after save');
 preserveMapDobEvidence('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
@@ -282,7 +312,7 @@ scheduleInspectionMidnight();
 if(delay!==1000)throw Error('incorrect wake time '+delay);
 Date.january=true;
 wake();checkInspectionYear();
-if(calls!==1 || active.inspectionYear!==2027 || active.completed[1234567] || active.notes[1234567]!=='new' ||
+if(calls!==1 || active.inspectionYear!==2027 || active.completed[1234567] || active.notes[1234567]!==['new','','[From 2026]','old'].join(String.fromCharCode(10)) ||
  active.testDates[1234567].category[0]!=='2027-06-01' || !hasInspectionMap(mapInspectionHistory[2026]) ||
  inspectionMapCopy(mapInspectionHistory[2026],2026).notes[1234567]!=='old') throw Error('midnight transition');
 `)(class Clock extends Date {constructor(...args){super(...(args.length?args:Clock.january?[2027,0,1]:[2026,11,31,23,59,59]))}},structuredClone);
