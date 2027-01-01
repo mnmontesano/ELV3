@@ -20,11 +20,11 @@ const fn = name => {
 };
 const block=(from,to)=>html.slice(html.indexOf(from),html.indexOf(to,html.indexOf(from)));
 const src = [ "let historicalMapYear=0; const ELV3_UPLOAD_LIMITS={mapViewBytes:52428800}, MAP_ADDRESS_ALIAS_MAX=100, escapeMapSuggestionHtml=x=>x;",
-    fn('mapYearFileText'),
+    fn('mapYearFileText'), fn('mergePreviousMapNote'),
     block('// A file owns its history','function showInspectionYears'),
     block("const lanes = ['pvi','category','general'];","function summary()"),
     block('const MAP_VIEW_IMPORT_MAX_VALUES','function restoreMapViewState'),
-    ...('normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice isMapBinStoreKey isMapCustomLocationStoreKey isValidMapCompletedStoreKey getAdditionalLocationCompletionKey parseMapTimestamp getMapDeviceReportTestInfo mapDobDeviceIsActiveForCompletion mapDobDeviceCat5DueForSelectedYear normalizeMapCompletedTestType getMapCompletedTestLabel normalizeMapCompletedDatesRecord formatLocalDateInputValue normalizeMapAddressCodes normalizeMapAddressAliases getMapTestBypassKey findMapBinForDevice normalizeMapDateList normalizeMapScheduleType normalizeMapScheduleRecord getMapScheduleDates mapScheduleDateYear parseMapInspectionDate sanitizeMapViewForExport getMapDeviceTestingReadyDate').split(' ').map(fn)
+    ...('isRemovedFromMapJob normalizeDobCategory normalizeDobDeviceType isDumbwaiterDevice isConveyorDevice isAccessibilityLiftDevice isHydraulicDevice isEscalatorOrMovingWalkDevice isNotApplicableMapDevice isMapBinStoreKey isMapCustomLocationStoreKey isValidMapCompletedStoreKey getAdditionalLocationCompletionKey parseMapTimestamp getMapDeviceReportTestInfo mapDobDeviceIsActiveForCompletion mapDobDeviceCat5DueForSelectedYear normalizeMapCompletedTestType getMapCompletedTestLabel normalizeMapCompletedDatesRecord formatLocalDateInputValue normalizeMapAddressCodes normalizeMapAddressAliases getMapTestBypassKey findMapBinForDevice normalizeMapDateList normalizeMapScheduleType normalizeMapScheduleRecord getMapScheduleDates mapScheduleDateYear parseMapInspectionDate sanitizeMapViewForExport getMapDeviceTestingReadyDate').split(' ').map(fn)
 ].join('\n');
 const test = `
 const notices=[],alert=msg=>notices.push(msg);
@@ -261,6 +261,63 @@ return 'passed';
 `;
 console.log(Function('Date','structuredClone',src+'\n'+test)(class extends Date {constructor(...args){super(...(args.length?args:['2027-01-02T12:00:00']))}},structuredClone));
 
+// Advance one saved file repeatedly, including leap years, with a DOB update
+// in each new cycle. Use the application's real save and import validators.
+Function('Date','structuredClone',src+'\n'+String.raw`
+const alert = message => {throw Error(message)};
+const check=(ok,msg)=>{if(!ok)throw Error(msg+' in '+Date.year)};
+const mapPlanner={normalize,data:()=>({})}, getMapDeviceTestBypass=()=>null;
+const bin='1234567', id='1P1';
+const base=()=>normalizeImportedMapView({view:{
+    inspectionYear:2027, notesYear:2027, notes:{[bin]:'Gate key',1234568:'Retired'},
+    notesByYear:{2028:{[bin]:'New contact'}},
+    lastBulkSearchResults:{binGroups:{[bin]:{devices:[{device_number:id}]},
+        1234568:{devices:[{device_number:'2P2',device_status:'DELETED'}]}}}
+}});
+const reopen=view=>normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(view))));
+let file=base(), mapNotesByYear;
+for (let year=2028;year<=2036;year++) {
+    Date.year=year;
+    const prior=year-1;
+    file.completed[bin]={completionType:'Full',completedDates:{category:[prior+'-12-22'],pvi:[prior+'-06-01']}};
+    file.testDates[bin]={pvi:[year+'-03-01']};
+    const original=file.notes[bin];
+    file=reopen(file);
+    check(partitionInspectionYear(file,year),'rollover');
+    mapInspectionHistory=file.inspectionHistory;
+    const archived=mapInspectionHistory[prior];
+    check(archived.notes[bin]===original && !file.notes[1234568],'preserve old notes and skip retired jobs');
+    check(!file.completed[bin] && file.testDates[bin].pvi[0]===year+'-03-01','reset progress and retain schedule');
+    check(file.notes[bin].split('Gate key').length===2 && file.notes[bin].includes('[From 2027]\nGate key'),'original label once');
+    mapNotesByYear=file.notesByYear;
+    check(mergePreviousMapNote(bin,prior,original,file.notes[bin])===file.notes[bin],'manual copy must not duplicate notes');
+    if(year>2028) check(file.notes[bin].includes('[From '+prior+']\nAdded '+prior),'date appended notes');
+    const device=file.lastBulkSearchResults.binGroups[bin].devices[0];
+    const dob={cat1_latest_report_filed:year+'-01-05',periodic_latest_inspection:prior+'-06-01'};
+    const rows=preserveMapDobEvidence(bin,device,dob);
+    check(rows.length===2 && rows.every(r=>r.archiveYear===prior),'prior cycle report');
+    Object.assign(device,dob);
+    check(!getMapDeviceReportTestInfo(device,year,bin).hasCat1,'January belongs to previous December');
+    file=reopen(file);
+    check(!partitionInspectionYear(file,year),'idempotent reload');
+    mapInspectionHistory=file.inspectionHistory;
+    for (let y=2027;y<year;y++) {
+        const copy=inspectionMapCopy(mapInspectionHistory[y],y);
+        const saved=copy.lastBulkSearchResults.binGroups[bin].devices[0];
+        check(saved.periodic_latest_inspection===y+'-06-01' && saved.cat1_latest_report_filed===(y+1)+'-01-05','old archive '+y);
+    }
+    file.notes[bin]+='\nAdded '+year;
+}
+const skipped=base();
+partitionInspectionYear(skipped,2030);
+check(skipped.notes[bin]==='[From 2028]\nNew contact\n\n[From 2027]\nGate key','skipped years preserve note dates');
+check(!skipped.inspectionHistory[2028] && !skipped.inspectionHistory[2029],'no invented snapshots');
+`)(class Clock extends Date {
+    static year=2027;
+    constructor(...args){super(...(args.length?args:[Clock.year,0,6,12]))}
+},structuredClone);
+console.log('Recurring annual rollover passed');
+
 // Simulate the same toolbar before and after midnight, including the mobile menu.
 const shortcutSource=['mapYearShortcut','openMapYearShortcut','updateMapFutureYearControls',
     'getMapInspectionCalendarYear','hasInspectionMap'].map(fn).join('\n');
@@ -272,14 +329,15 @@ const historicalMapYear=0, mapToday=()=>now, checkInspectionYear=()=>{};
 const button={setAttribute(){},removeAttribute(){}}, label={}, previewButton={setAttribute(){}};
 const document={getElementById:id=>({mapFutureYearButton:button,mapFutureYearButtonLabel:label,mapPreviewNextYear:previewButton})[id]};
 const isMapFutureYearView=()=>future,getMapDisplayedCalendarYear=()=>now.getFullYear()+Number(future);
-const mapInspectionHistory={2026:{lastBulkSearchResults:{binGroups:{1234567:{devices:[]}}}}};
+const mapInspectionHistory={2025:{lastBulkSearchResults:{binGroups:{1234567:{devices:[]}}}}};
+mapInspectionHistory[2026]=mapInspectionHistory[2025];
 const toggleMapFutureYearView=()=>{future=!future;action='preview'};
 const openInspectionMap=year=>action='map'+year,showInspectionYears=(mode,year)=>action=mode+year;
 const alert=()=>action='missing';
 const check=(ok,label)=>{if(!ok)throw Error(label)};
 updateMapFutureYearControls();
 openMapYearShortcut();
-check(label.textContent==='2027 MAP' && action==='preview' && previewButton.hidden,'December preview');
+check(label.textContent==='2025 MAP' && action==='map2025' && !previewButton.hidden && previewButton.textContent.includes('2027'),'December archive and preview');
 now=new Date(2027,0,1);future=false;
 updateMapFutureYearControls();
 openMapYearShortcut();
@@ -292,6 +350,14 @@ check(label.textContent==='2027 MAP' && action==='missing','missing archive does
 mapInspectionHistory[2027]={datesOnly:true};
 openMapYearShortcut();
 check(action==='history2027','partial archive report');
+for (const year of [2029,2030,2032,2040]) {
+    now=new Date(year,0,1);
+    mapInspectionHistory[year-1]=mapInspectionHistory[2026];
+    updateMapFutureYearControls();
+    openMapYearShortcut();
+    check(label.textContent===(year-1)+' MAP' && action==='map'+(year-1) &&
+        previewButton.textContent.includes(String(year+1)),'year controls '+year);
+}
 `)();
 console.log('Year toolbar checks passed');
 
