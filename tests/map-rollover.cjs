@@ -134,6 +134,43 @@ records={};
     historicalDobDates.clear();
     delete old.dobCredits;
 }
+// A second filing must not take over an already confirmed December cycle.
+{
+    const bin='1234567', num='1P1', device={device_number:num};
+    const original=old.lastBulkSearchResults.binGroups[bin].devices[0];
+    const stamp=cat1_latest_report_filed=>({cat1_latest_report_filed});
+    const refresh=fresh=>{
+        const changes=preserveMapDobEvidence(bin,device,fresh);
+        Object.assign(device,fresh);
+        return changes;
+    };
+    const filing=()=>collect('2027-01-06').find(r=>r.d==='2026-12-20').filed;
+    const archived=()=>inspectionMapCopy(mapInspectionHistory[2026],2026).lastBulkSearchResults.binGroups[bin].devices[0];
+    refresh(stamp('2026-12-27'));
+    check(!refresh(stamp('2027-01-02')).length && getMapDeviceReportTestInfo(device,2027,bin).hasCat1,'new January filing belongs to active year');
+    check(archived().cat1_latest_report_filed==='2026-12-27' && filing()==='2026-12-27','December remains confirmed');
+    delete old.dobCredits;
+    original.cat1_latest_report_filed='2026-12-21';
+    refresh(stamp('2026-12-28'));
+    check(filing()==='2026-12-28' && archived().cat1_latest_report_filed===filing(),'tracker and MAP prefer corrected date');
+    refresh({periodic_latest_inspection:'2026-12-31'});
+    const corrected={...stamp('2026-12-20'),periodic_latest_inspection:'2026-12-17'};
+    const changes=refresh(corrected);
+    check(changes.length===2 && changes.every(row=>row.archiveYear===2026),'backdated corrections reported');
+    check(!refresh(corrected).length,'repeat correction is quiet');
+    const priorHistory=mapInspectionHistory;
+    mapInspectionHistory=normalizeImportedMapView(JSON.parse(mapYearFileText(sanitizeMapViewForExport(v)))).inspectionHistory;
+    check(archived().periodic_latest_inspection==='2026-12-17' && filing()==='2026-12-20' &&
+        archived().cat1_latest_report_filed===filing(),'earlier corrections survive reload');
+    mapInspectionHistory=priorHistory;
+    check(original.periodic_latest_inspection==='2026-12-20' && original.cat1_latest_report_filed==='2026-12-21','frozen values untouched');
+    delete original.cat1_latest_report_filed;
+    delete old.dobCredits;
+    refresh({cat5_latest_report_filed:'2026-12-29'});
+    const report=inspectionArchiveRows(old,2026).find(r=>r.name.includes(bin));
+    check(report.progress['CAT 5']?.done===1 && report.progress['CAT 5'].total===1,'new CAT 5 counts in archive totals');
+    delete old.dobCredits;
+}
 const reread=normalizeImportedMapView(JSON.parse(JSON.stringify(sanitizeMapViewForExport(v))));
 check(mapCategoryCreditYear(parseMapInspectionDate('2027-01-02'),'cat1','1234567','1P1',reread.inspectionHistory)===2026,'credit after save');
 preserveMapDobEvidence('1234567',liveDevice,{cat1_latest_report_filed:'2027-06-10'});
@@ -171,7 +208,8 @@ check(savedMapDobEvidence(retained.inspectionHistory[2026],'1234567','1P1','pvi'
 check(savedMapDobEvidence(retained.inspectionHistory[2026],'1234567','1P1','cat5')==='2026-12-31','CAT 5 retained');
 const previousHistory=mapInspectionHistory;
 mapInspectionHistory=retained.inspectionHistory;
-check(collect('2027-06-11').find(r=>r.d==='2026-12-20').filed==='2026-12-30','December filing survives refresh and reopen');
+check(savedMapDobEvidence(mapInspectionHistory[2026],'1234567','1P1','cat1')==='2026-12-30','December CAT 1 survives refresh and reopen');
+check(collect('2027-06-11').find(r=>r.d==='2026-12-20').filed==='2026-12-31','combined category uses last filing including CAT 5');
 check(inspectionArchiveRows(mapInspectionHistory[2026],2026,{1234567:former}).find(r=>r.name.includes('1234567')).progress['CAT 1'].done===1,'archive keeps December filing');
 mapInspectionHistory=previousHistory;
 delete old.dobCredits;
@@ -308,6 +346,18 @@ for (let year=2028;year<=2036;year++) {
     }
     file.notes[bin]+='\nAdded '+year;
 }
+const edit=base();
+edit.notes[bin]='Keep this line\nGate A';
+edit.notesByYear={};
+partitionInspectionYear(edit,2028);
+edit.notes[bin]='[From 2027]\nKeep this line\nGate AB\nCall security first';
+const edited=reopen(edit);
+partitionInspectionYear(edited,2029);
+check(edited.notes[bin]==='[From 2027]\nKeep this line\n\n[From 2028]\nGate AB\nCall security first','edited lines belong to editing year');
+const again=reopen(edited);
+partitionInspectionYear(again,2030);
+check(again.notes[bin]===edited.notes[bin],'edited labels stay stable after another rollover');
+check(again.inspectionHistory[2027].notes[bin]==='Keep this line\nGate A','original note preserved');
 const skipped=base();
 partitionInspectionYear(skipped,2030);
 check(skipped.notes[bin]==='[From 2028]\nNew contact\n\n[From 2027]\nGate key','skipped years preserve note dates');

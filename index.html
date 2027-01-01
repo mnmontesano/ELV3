@@ -11737,11 +11737,41 @@ function carryMapNote(current, previous, year, inherited = '') {
     const header = '[From '+year+']\n';
     let labeled = /^\[From \d{4}\]\n/.test(text) ? text : header+text;
     // Text typed below an intact inherited block belongs to the newer year.
-    const start = inherited ? text.indexOf(inherited) : -1;
+    // Match complete lines so editing the end of a line doesn't split a word.
+    const start = inherited ? ('\n'+text+'\n').indexOf('\n'+inherited+'\n') : -1;
     if (start >= 0) {
         const before = text.slice(0,start).trim();
         const after = text.slice(start+inherited.length).trim();
         labeled = [before && header+before, inherited, after && header+after].filter(Boolean).join('\n\n');
+    }
+    // When an inherited section was edited, keep the source year on unchanged
+    // lines and date the replacements and additions to the editing cycle.
+    if (inherited && start < 0 && text.includes('[From ')) {
+        const remaining = new Map();
+        const output = [];
+        const isHeader = line => /^\[From \d{4}\]$/.test(line);
+        let original = '';
+        for (const line of inherited.split('\n')) {
+            if (isHeader(line)) { original = line; continue; }
+            const key = original+'\n'+line;
+            remaining.set(key,(remaining.get(key) || 0)+1);
+        }
+        let source = '', last = '';
+        for (const line of text.split('\n')) {
+            if (isHeader(line)) { source = line; continue; }
+            if (!line.trim()) { output.push(line); continue; }
+            const key = source+'\n'+line;
+            const count = remaining.get(key) || 0;
+            const label = count ? source : header.trim();
+            if (count) remaining.set(key,count-1);
+            if (label !== last) {
+                if (output.length && output[output.length-1].trim()) output.push('');
+                output.push(label);
+                last = label;
+            }
+            output.push(line);
+        }
+        if (last) labeled = output.join('\n').trim();
     }
     const existing = String(current || '').trim();
     if (!existing || existing === text) return labeled;
@@ -11944,6 +11974,10 @@ function mapCategoryCreditYear(date, kind, bin, number, history = mapInspectionH
         (/^DOB/i.test(mark?.source || '') ? [] : mark?.completedDates?.category || []);
     // Never broaden a day with individual reports back to the entire building.
     if (!openReport && !(Array.isArray(dates) && dates.some(d => inWindow(d) && !byDay.has(d)))) return year;
+    // A prior cycle already resolved after rollover must not claim a second
+    // filing. Recheck the same January date against the live tracker as usual.
+    const credited = parseMapInspectionDate(savedMapDobEvidence(snapshot,bin,id,kind));
+    if (credited && formatLocalDateInputValue(credited) < formatLocalDateInputValue(date)) return year;
     const info = getMapDeviceReportTestInfo(device, prior, bin, snapshot);
     const missing = kind === 'cat1' ? info.requiresCat1 && !info.hasCat1 : info.requiresCat5 && !info.hasCat5;
     return missing ? prior : year;
@@ -11969,8 +12003,11 @@ function preserveMapDobEvidence(bin, device, fresh) {
             if (!mapDobDeviceIsActiveForCompletion(archived)) continue;
             const saved = savedMapDobEvidence(snapshot,bin,id,kind);
             const original = parseMapInspectionDate(archived[field]);
-            if ((original && original >= date) || parseMapInspectionDate(saved) >= date) continue;
             const to = formatLocalDateInputValue(date);
+            // Only a fresh observation can correct an existing archive entry.
+            // An outgoing live value is just a fallback for older MAP files.
+            if (date !== next && (saved || (original && original >= date))) continue;
+            if (to === (saved || (original && formatLocalDateInputValue(original)))) continue;
             (snapshot.dobCredits ||= {})[JSON.stringify([String(bin),id,kind])] = to;
             if (date === next) updates.push({field:kind==='pvi'?'PVI':kind==='cat1'?'CAT 1':'CAT 5',
                 from:saved || (original ? formatLocalDateInputValue(original) : 'blank'), to, archiveYear:year});
@@ -11986,19 +12023,28 @@ function savedMapDobEvidence(snapshot, bin, number, kind) {
 
 const historicalDobDates = new Map();
 
-function archiveDobDates(snapshot, year, bin, device, newer) {
-    const dates = {};
+// Resolve dates before computing requirements so the tracker, progress totals
+// and archived MAP use the same evidence, including earlier DOB corrections.
+function archiveDobDevice(snapshot, year, bin, device, newer, januaryDates) {
+    const id = mapRosterId(device.device_number);
+    if (!id) return device;
+    const resolved = {...device};
     for (const kind of ['cat1','cat5','pvi']) {
         const field = kind === 'pvi' ? 'periodic_latest_inspection' : kind+'_latest_report_filed';
-        let best = parseMapInspectionDate(device[field]);
-        for (const value of [savedMapDobEvidence(snapshot,bin,device.device_number,kind),newer?.[field]]) {
+        const saved = savedMapDobEvidence(snapshot,bin,id,kind);
+        const original = parseMapInspectionDate(device[field]);
+        for (const value of [saved,newer?.[field]]) {
             const date = parseMapInspectionDate(value);
-            if (!date || (best && date <= best)) continue;
-            const credit = kind === 'pvi' ? date.getFullYear() : mapCategoryCreditYear(date,kind,bin,device.device_number);
-            if (credit === year) dates[kind] = best = date;
+            if (!date || (value !== saved && original && date <= original)) continue;
+            const credit = kind === 'pvi' ? date.getFullYear() : mapCategoryCreditYear(date,kind,bin,id);
+            if (credit !== year) continue;
+            resolved[field] = formatLocalDateInputValue(date);
+            if (januaryDates && date.getFullYear() !== year)
+                januaryDates[JSON.stringify([String(bin),id,kind])] = resolved[field];
+            break;
         }
     }
-    return dates;
+    return resolved;
 }
 
 function inspectionArchiveRows(snapshot, year, latestGroups={}) {
@@ -12040,13 +12086,9 @@ function inspectionArchiveRows(snapshot, year, latestGroups={}) {
         const latest = new Map((latestGroups[bin]?.devices || []).map(d=>[mapRosterId(d.device_number),d]));
         for (const device of group.devices || []) {
             if (!mapDobDeviceIsActiveForCompletion(device)) continue;
-            const info = getMapDeviceReportTestInfo(device,year,bin,snapshot);
             const newer = latest.get(mapRosterId(device.device_number));
-            for (const [kind,date] of Object.entries(archiveDobDates(snapshot,year,bin,device,newer))) {
-                const key = kind==='pvi' ? 'PVI' : kind==='cat1' ? 'Cat1' : 'Cat5';
-                info['has'+key] = true;
-                info[kind+'Date'] = date;
-            }
+            const resolved = archiveDobDevice(snapshot,year,bin,device,newer);
+            const info = getMapDeviceReportTestInfo(resolved,year,bin,snapshot);
             const deviceId = device.device_number || 'Device';
             for (const [label,scope,required,done,date,bypass] of [
                 ['PVI','PVI',info.requiresPVI,info.hasPVI,info.pviDate,info.pviBypassed],
@@ -12118,11 +12160,7 @@ function inspectionMapCopy(snapshot,year,latestGroups={}) {
             if (!mapDobDeviceIsActiveForCompletion(device)) continue;
             const id = mapRosterId(device.device_number);
             if (!id) continue;
-            for (const [kind,date] of Object.entries(archiveDobDates(snapshot,year,bin,device,latest.get(id)))) {
-                const value = formatLocalDateInputValue(date);
-                device[kind==='pvi'?'periodic_latest_inspection':kind+'_latest_report_filed'] = value;
-                if (date.getFullYear() !== year) credits[JSON.stringify([bin,id,kind])] = value;
-            }
+            Object.assign(device,archiveDobDevice(snapshot,year,bin,device,latest.get(id),credits));
         }
     }
     copy.archiveJanuaryDates = credits;
@@ -52817,14 +52855,19 @@ const mapPlanner = (() => {
             const current=getMapGroupForBin(bin)?.devices;
             // The archive defines the job roster. A later DOB refresh can supply a missing date.
             const liveById=new Map((current || []).map(d=>[mapRosterId(d.device_number),d]));
-            const facts=new Map();
+            const facts=new Map(), rosters=new Map();
             for (const r of tests) {
                 if (r.filed) continue;
                 const year=Number(r.d.slice(0,4));
                 const snapshot=mapInspectionHistory[year];
                 const devices=snapshot && !snapshot.datesOnly ? mapYearRoster(snapshot,bin)?.devices : current;
                 if (!Array.isArray(devices)) continue;
-                const active=devices.filter(mapDobDeviceIsActiveForCompletion);
+                if (!rosters.has(year)) {
+                    const roster=devices.filter(mapDobDeviceIsActiveForCompletion);
+                    rosters.set(year, snapshot && !snapshot.datesOnly ? roster.map(device=>
+                        archiveDobDevice(snapshot,year,bin,device,liveById.get(mapRosterId(device.device_number)))) : roster);
+                }
+                const active=rosters.get(year);
                 const matched=[], missing=[];
                 for (const device of active) {
                     const id=deviceId(device.device_number);
@@ -52857,9 +52900,7 @@ const mapPlanner = (() => {
                             if (credit!==year) return '';
                             return filingYear===year || (value>=r.d && value<=r.due) ? value : '';
                         };
-                        const saved=savedMapDobEvidence(snapshot,bin,id,kind);
-                        const stamp=evidenceDate(device) || (saved && evidenceDate({[field]:saved})) ||
-                            (snapshot ? evidenceDate(liveById.get(mapRosterId(id))) : '');
+                        const stamp=evidenceDate(device);
                         const accepted=!!stamp;
                         if (accepted) matched.push(stamp);
                         else missing.push({device:id,kind});
