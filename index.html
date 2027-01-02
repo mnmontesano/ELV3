@@ -126,6 +126,20 @@
     <!-- Leaflet library for maps -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+.vt-cat5 { --tone:#aa4308; --tint:#fff4e4; display:inline-block; vertical-align:middle; margin:3px 4px; padding:3px 7px; border-radius:6px; font:700 11px/1.4 system-ui,sans-serif; background:var(--tone); color:white; white-space:normal }
+.vt-cat5-urgent { --tone:#b42318; --tint:#fff0ee }
+.vt-cat5-planned { --tone:#1659aa; --tint:#ebf4ff }
+.vt-cat5-pin { position:absolute; right:-7px; top:-7px; margin:0; padding:0; width:17px; height:17px; font:bold 12px/17px system-ui; text-align:center; border:2px solid white; border-radius:50%; box-shadow:0 1px 4px #0005; pointer-events:none }
+.vt-cat5-banner { display:block; margin:8px 0; padding:10px 12px; border-left:5px solid var(--tone); background:var(--tint); color:#27201c; font-size:12px; overflow-wrap:anywhere; text-align:left }
+.vt-cat5-banner strong { color:var(--tone); display:block; font-size:15px; margin-bottom:3px }
+.vt-cat5-banner ul,.vt-cat5-dialog ul { max-height:8em; overflow:auto; padding:0; list-style:none; margin:5px 0; font-weight:500 }
+.vt-cat5-banner button,.vt-cat5-dialog button { cursor:pointer; background:var(--tone,#aa4308); color:white; font:700 12px/1.4 system-ui; border-radius:7px; border:0; padding:8px 10px; margin:3px 4px 0 0 }
+.vt-cat5-dialog { width:min(440px,80vw); padding:20px; border:none; border-top:5px solid #d95b0a; border-radius:14px; background:var(--input-bg,#fff); color:var(--text-color,#222); font:14px/1.5 system-ui }
+.vt-cat5-dialog::backdrop { background:#0009 }
+.vt-cat5-dialog h3 { margin:0 }
+.vt-cat5-dialog button:not(:first-child) { background:transparent; color:inherit; border:1px solid currentColor }
+</style>
 </head>
 <body data-active-tab="main">
     <!-- Disclaimer modal — shown on every page load until Agree is clicked -->
@@ -4986,7 +5000,7 @@
                 const missingCat = job.missingCategory ? '<span class="settings-unscheduled-missing settings-unscheduled-missing-cat">No CAT</span>' : '';
                 const missingPvi = job.missingPvi ? '<span class="settings-unscheduled-missing settings-unscheduled-missing-pvi">No PVI</span>' : '';
                 return `<button type="button" class="settings-unscheduled-row" data-bin="${escapeMapSuggestionHtml(job.bin)}" data-search="${escapeMapSuggestionHtml(searchText)}">
-                    <span class="settings-unscheduled-address">${escapeMapSuggestionHtml(job.address)}${hold}${missingCat}${missingPvi}</span>
+                    <span class="settings-unscheduled-address">${escapeMapSuggestionHtml(job.address)}${mapCat5Html(job.bin,'label',year)}${hold}${missingCat}${missingPvi}</span>
                     <span class="settings-unscheduled-aka"><span class="settings-unscheduled-aka-label">AKA</span> ${escapeMapSuggestionHtml(akaText)}</span>
                 </button>`;
             }).join('');
@@ -17755,7 +17769,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const expanded = !collapsed.has(groupKey(group));
                 return `<tbody class="mt-building"><tr class="mt-band"><th colspan="${Math.max(1,visibleColumns.length)}" scope="rowgroup">
                     <button type="button" data-building-toggle="${index}" aria-expanded="${expanded}">
-                        <span class="mt-name"><strong>${esc(name)}</strong>${aliases.length?'<small>'+esc(aliases.join(' · '))+'</small>':''}</span>
+                        <span class="mt-name"><strong>${esc(name)}</strong>${typeof mapCat5Html === 'function' ? mapCat5Html(row.bin,'label',undefined,row.group) : ''}${aliases.length?'<small>'+esc(aliases.join(' · '))+'</small>':''}</span>
                         ${code?'<span>Code '+esc(code)+'</span>':''}${row.bin?'<span>BIN '+esc(row.bin)+'</span>':''}
                         <span class="mt-count">${count}</span>
                     </button></th></tr>${visibleColumns.length?group.map(renderRow).join(''):''}</tbody>`;
@@ -27264,6 +27278,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
 
         function hydrateMapBuildingPopupState(root) {
             const popupRoot = root || document;
+            refreshMapCat5Banners(popupRoot);
             const noteTextarea = popupRoot.querySelector('textarea[id^="mapNote_"]');
             if (!noteTextarea) return;
 
@@ -27780,7 +27795,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             const note = noteBin ? String(getMapDisplayedNote(noteBin) || '').trim() : '';
             const codeKey = scheduleKey || noteBin;
             const code = codeKey ? String(getMapAddressCode(codeKey) || '').trim() : '';
-            const scheduleHtml = buildMapScheduledTestDatesTooltipHtml(scheduleKey || noteBin);
+            const scheduleHtml = mapCat5Html(codeKey) + buildMapScheduledTestDatesTooltipHtml(scheduleKey || noteBin);
             const aliasNames = noteBin ? getMapAddressAliasesForBin(noteBin).map(alias => alias.name) : [];
             if (!devicesHtml && !note && !scheduleHtml && !aliasNames.length && !code) {
                 if (!kindHtml) return '';
@@ -29559,6 +29574,108 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
             return matches[0];
         }
 
+// Use the same device exclusions, credit years and bypasses as scheduling.
+function mapCat5Priority(bin, year = getMapDisplayedCalendarYear(), group) {
+    if (!bin) return null;
+    const devices = (group || getMapGroupForBin(bin))?.devices;
+    if (!Array.isArray(devices)) return null;
+    const active = devices.filter(mapDobDeviceIsActiveForCompletion);
+    const due = [];
+    for (const device of active) {
+        if (!mapDobDeviceCat5DueForSelectedYear(device, year, bin)) continue;
+        const last = parseMapInspectionDate(device.cat5_latest_report_filed);
+        const dueYear = getMapCategory5NextDueYear(device, bin, year);
+        if (!last || !dueYear) continue;
+        due.push({ number: device.device_number || 'Unknown device', last,
+            deadline: new Date(dueYear, last.getMonth() + 1, 0) });
+    }
+    if (!due.length) return null;
+    due.sort((a,b) => a.deadline - b.deadline);
+    const today = mapToday();
+    today.setHours(0,0,0,0);
+    const soon = new Date(today);
+    soon.setDate(soon.getDate() + 30);
+    const deadline = due[0].deadline;
+    const date = getTestDatesForBin(bin, 'category').filter(d => mapScheduleDateYear(d) === year).sort()[0];
+    const saved = getMapSavedCategoryCompletionForYear(bin, year).isComplete;
+    const overdue = deadline < today;
+    const late = date && date > formatLocalDateInputValue(deadline);
+    const state = saved ? 'planned' : overdue || late ? 'urgent' : date ? 'planned' : deadline <= soon ? 'urgent' : 'due';
+    const status = saved ? 'Marked complete · Verify CAT 5 with DOB' :
+        date ? 'Category ' + date + (late ? ' · After deadline' : ' · CAT 5 unconfirmed') :
+        overdue ? 'Overdue' : deadline <= soon ? 'Due within 30 days' : 'Schedule Category before PVI';
+    return { due, total: active.length, year, date, saved, state, status };
+}
+
+function mapCat5Html(bin, mode = 'label', year = getMapDisplayedCalendarYear(), group) {
+    const p = mapCat5Priority(bin, year, group);
+    if (!p) return '';
+    const esc = escapeMapSuggestionHtml;
+    const cls = 'vt-cat5 vt-cat5-' + p.state;
+    const month = d => d.toLocaleDateString('en-US',{month:'short', year:'numeric'});
+    const summary = 'CAT 5 · ' + p.due.length + ' of ' + p.total + ' · Due ' + month(p.due[0].deadline);
+    const title = esc(summary + ' · ' + p.status);
+    if (mode === 'pin') return '<span class="' + cls + ' vt-cat5-pin" role="img" aria-label="' + title + '" title="' + title + '">5</span>';
+    if (mode === 'label') return '<span class="' + cls + '" title="' + title + '">' + esc(summary + (p.saved ? ' · Verify DOB' : p.date ? ' · Category booked' : '')) + '</span>';
+    const rows = p.due.map(d => '<li><b>' + esc(d.number) + '</b> · Last CAT 5 ' +
+        esc(d.last.toLocaleDateString('en-US')) + ' · Due ' + month(d.deadline) + '</li>').join('');
+    const action = mode === 'building' && !p.saved && !(typeof historicalMapYear === 'number' && historicalMapYear) ?
+        '<button type="button" data-cat5-bin="' + esc(bin) + '" onclick="openMapCat5Schedule(this.dataset.cat5Bin)">' +
+        (p.date ? 'Review Category Testing' : 'Schedule Category Testing') + '</button>' : '';
+    return '<section class="' + cls + ' vt-cat5-banner"><strong>Category 5 testing required in ' + year +
+        '</strong><div>' + p.due.length + ' of ' + p.total + ' active devices · ' + esc(p.status) +
+        '</div><ul>' + rows + '</ul>' + action + '</section>';
+}
+
+function focusMapCategoryInput(id) {
+    const input = document.getElementById(id);
+    if (!input) return;
+    input.focus();
+    input.scrollIntoView({block:'center'});
+}
+
+function openMapCat5Schedule(bin) {
+    setMapSchedulePlanningYear(getMapDisplayedCalendarYear());
+    openTestDatesModal(bin);
+    focusMapCategoryInput('testDateInputCategory');
+}
+
+function mapCat5BeforePvi(items, date, inputId, proceed) {
+    const year = mapScheduleDateYear(date);
+    const warnings = [];
+    for (const item of items) {
+        if (getTestDatesForBin(item.bin, 'pvi').includes(date)) continue;
+        const p = mapCat5Priority(item.bin, year);
+        if (!p || p.saved || (p.date && p.date < date)) continue;
+        warnings.push('<li><b>' + escapeMapSuggestionHtml(item.address || item.bin) + '</b> · ' +
+            p.due.map(d => escapeMapSuggestionHtml(d.number)).join(', ') +
+            (p.date ? ' · Category ' + escapeMapSuggestionHtml(p.date) : ' · Category unscheduled') + '</li>');
+    }
+    if (!warnings.length) return false;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'vt-cat5-dialog';
+    dialog.setAttribute('aria-labelledby','vt-cat5-question');
+    dialog.innerHTML = '<h3 id="vt-cat5-question">Schedule Category 5 before PVI?</h3>' +
+        '<p>These buildings have CAT 5 testing due in ' + year + ' without an earlier Category appointment.</p><ul>' +
+        warnings.join('') + '</ul><form method="dialog"><button value="category" autofocus>Schedule Category First</button>' +
+        '<button value="pvi">Continue with PVI</button><button value="cancel">Cancel</button></form>';
+    dialog.addEventListener('close', () => {
+        dialog.remove();
+        if (dialog.returnValue === 'category') focusMapCategoryInput(inputId);
+        if (dialog.returnValue === 'pvi') proceed();
+    }, {once:true});
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    return true;
+}
+
+function refreshMapCat5Banners(root) {
+    root.querySelectorAll('[data-cat5-building]').forEach(box => {
+        box.innerHTML = mapCat5Html(box.dataset.cat5Building,'building');
+    });
+}
+
+
         function getMapCategoryScheduleRules(bin, scheduledYear) {
             const group = getMapGroupForBin(bin);
             const devices = group && Array.isArray(group.devices) ? group.devices.filter(mapDobDeviceIsActiveForCompletion) : [];
@@ -30365,6 +30482,7 @@ if (!isMapFutureYearView()) return { rows: getMapBuildingTestDateRows(bin).filte
                         <div>
                             <div style="font-weight:700;font-size:17px;color:var(--header-color);">📋 Device Report</div>
                             <div style="font-size:14px;opacity:0.65;margin-top:2px;">${escapeMapSuggestionHtml(address)} &nbsp;·&nbsp; ${escapeMapSuggestionHtml(binLabel)} &nbsp;·&nbsp; ${activeDeviceCount} device${activeDeviceCount !== 1 ? 's' : ''}</div>
+                            ${mapCat5Html(reportBin,'label',currentYear,group)}
                         </div>
                         <div style="display:flex;align-items:center;gap:10px;margin-left:auto;">
                             ${reportBin ? `<button id="deviceReportCheckNewDevicesBtn"
@@ -30892,6 +31010,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 const building = (typeof mapBuildingsData !== 'undefined' ? mapBuildingsData : []).find(b => b.bin === bin);
                 if (building) address = building.address || '';
             }
+            if (!address) address = getMapGroupForBin(bin)?.address || '';
 
             beginMapScheduleYearEditing();
             const existing = document.getElementById('testDatesOverlay');
@@ -30920,10 +31039,11 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
             overlay.innerHTML = `
                 <div style="background:var(--card-bg,#1e1e2e); border:1px solid var(--input-border,#444); border-radius:16px; padding:24px; max-width:620px; width:calc(100% - 32px); max-height:calc(100vh - 40px); overflow-y:auto; box-sizing:border-box; box-shadow:0 18px 55px rgba(0,0,0,0.5); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:18px;">
-                        <div><h3 style="margin:0 0 5px; color:var(--text-color,#fff); font-size:18px;">Schedule building tests</h3><p style="margin:0; font-size:12px; opacity:0.7; color:var(--text-color,#ccc);">${address || 'BIN ' + bin}</p></div>
+                        <div><h3 style="margin:0 0 5px; color:var(--text-color,#fff); font-size:18px;">Schedule building tests</h3><p style="margin:0; font-size:12px; opacity:0.7; color:var(--text-color,#ccc);">${escapeMapSuggestionHtml(address || 'BIN ' + bin)}</p></div>
                         <button id="testDatesCloseBtn" aria-label="Close" style="margin:0; background:none; border:none; color:var(--text-color,#ccc); font-size:22px; cursor:pointer; line-height:1; padding:2px;">×</button>
                     </div>
 
+                    <div id="vtCat5Schedule"></div>
                     <label for="testDatesYearSelectModal" style="display:block; font-size:12px; font-weight:800; color:var(--text-color,#fff); margin-bottom:6px;">Scheduling year</label>
                     <select id="testDatesYearSelectModal" data-map-schedule-year onchange="onMapScheduleYearChange(this.value)" style="width:100%; padding:8px; border-radius:6px; border:1px solid var(--input-border,#555); background:var(--input-bg,#2a2a3e); color:var(--text-color,#fff); font-size:13px; font-weight:700; box-sizing:border-box; margin-bottom:8px;">
                         ${renderMapScheduleYearOptions(planningYear)}
@@ -31064,6 +31184,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
             }
 
             function renderDates() {
+                document.getElementById('vtCat5Schedule').innerHTML = mapCat5Html(bin, 'schedule', getMapSchedulePlanningYear());
                 renderDateLane('pvi', 'testDatesListPvi');
                 renderDateLane('category', 'testDatesListCategory');
                 renderDateLane('general', 'testDatesListGeneral');
@@ -31073,6 +31194,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
             }
 
             function refreshMapAfterTestDateChange() {
+                additionalLocationMarkers.forEach(marker => marker?._refreshCategoryIcon?.());
+                refreshMapCat5Banners(document);
                 updateTestDatesPanel();
                 updateMonthFilterButtons();
                 refreshMapSelectionMarkerIcons();
@@ -31082,7 +31205,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
 
             renderDates();
 
-            function addTypedDate(type, inputId) {
+            function addTypedDate(type, inputId, approvedDate) {
                 const input = document.getElementById(inputId);
                 const val = input ? input.value : '';
                 const error = document.getElementById(type === 'pvi' ? 'pviScheduleError' : 'categoryScheduleError');
@@ -31114,6 +31237,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     showMapNotification('This date is inside the 91-day waiting period', '#ff9800');
                     return;
                 }
+                if (type === 'pvi' && approvedDate !== val &&
+                    mapCat5BeforePvi([{bin,address}], val, 'testDateInputCategory', () => addTypedDate(type,inputId,val))) return;
                 const bypassUsed = !!(bypassEligibility && (readinessWarning || validation.bypassed));
                 if (!addTestDateForBin(bin, val, {
                     type,
@@ -31207,6 +31332,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
             });
 
             function refreshTestDatesPlanningYear() {
+                document.getElementById('vtCat5Schedule').innerHTML = mapCat5Html(bin, 'schedule', getMapSchedulePlanningYear());
                 const year = getMapSchedulePlanningYear();
                 const banner = document.getElementById('scheduleYearBanner');
                 if (banner) banner.innerHTML = getMapScheduleYearBannerHtml(year);
@@ -32024,6 +32150,8 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
             }
 
             function refreshMapAfterBulkChange() {
+                additionalLocationMarkers.forEach(marker => marker?._refreshCategoryIcon?.());
+            refreshMapCat5Banners(document);
                 updateTestDatesPanel();
                 updateMapDeadlinesPanel();
                 updateMonthLabelCounts();
@@ -32039,7 +32167,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                 refreshSelectedListInModal();
             }
 
-            function applyBulkTestDate(type, conflictMode) {
+            function applyBulkTestDate(type, conflictMode, approvedSelection) {
                 const current = getMapSelectedBuildingSummaries();
                 const error = document.getElementById('mapBulkScheduleError');
                 const input = document.getElementById(type === 'pvi' ? 'mapBulkPviDate' : 'mapBulkCategoryDate');
@@ -32096,6 +32224,11 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                     return;
                 }
 
+            if (type === 'pvi') {
+                const selection = JSON.stringify([dateStr, current.map(item => item.bin)]);
+                if (selection !== approvedSelection && mapCat5BeforePvi(current, dateStr, 'mapBulkCategoryDate',
+                    () => applyBulkTestDate(type, conflictMode, selection))) return;
+            }
                 let added = 0;
                 let replaced = 0;
                 let alreadyScheduled = 0;
@@ -32718,7 +32851,7 @@ return (dates || []).filter(d=>mapScheduleDateYear(d)===mapToday().getFullYear()
                         <span style="font-size:1.05em; color:${headerIconColor}; flex-shrink:0; line-height:1.35;">📍</span>
                         <div style="flex:1; min-width:0; cursor:pointer;" title="Click to view on map" onclick="flyToMapBuilding('${bin}')">
                             <div style="font-size:1.02em; font-weight:750; line-height:1.3; color:var(--text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:underline dotted;">
-                                ${addressHtml}
+                                ${addressHtml}${mapCat5Html(bin,'label',selectedYear)}
                             </div>
                             ${akaHtml}
                         </div>
@@ -39319,7 +39452,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     ${selectionRing}
                     <g fill="${markerColor}" stroke="white" stroke-width="3" stroke-linejoin="round">${markerShape}</g>
                     <text x="15" y="${markerTextY}" text-anchor="middle" fill="white" font-family="Arial, sans-serif" font-size="${markerFontSize}" font-weight="700">${markerLabel}</text>
-                </svg>`,
+                </svg>${mapCat5Html(building.bin,'pin')}`,
                 iconSize: [30, 30],
                 iconAnchor: [15, 15]
             });
@@ -39773,6 +39906,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     <div class="map-popup-content" style="min-width: 380px; max-width: 460px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
                         <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid ${isCompleted ? completionColor : isInProcess ? '#e67e22' : isHold ? '#607d8b' : isFavorited ? '#9b59b6' : '#1a73e8'};">
                             <div style="font-weight: bold; font-size: 14px; margin-bottom: 8px; line-height: 1.35; white-space: normal; word-break: break-word;">${building.address}</div>
+                        <div data-cat5-building="${escapeMapSuggestionHtml(building.bin)}"></div>
                 ${archivedReviewHtml(building.bin)}
                             <div class="map-popup-aliases" data-map-alias-bin="${building.bin}" style="margin: 0 0 8px 0;"></div>
                             ${renderMapAddressCodeRowHtml(building.bin)}
@@ -40255,7 +40389,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 }
                 const markerFg = '#ffffff';
 
-                const additionalIcon = L.divIcon({
+                const makeAdditionalIcon = () => L.divIcon({
                     className: 'custom-map-marker-additional',
                     html: `<div title="${escapeMapSuggestionHtml(markerTitle)}" style="
                         background: ${markerBg};
@@ -40271,13 +40405,13 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                         font-weight: bold;
                         font-size: ${markerFontSize}px;
                         letter-spacing: ${markerFontSize < 11 ? '-0.03em' : '0'};
-                    ">${iconHtml || iconText}</div>`,
+                    ">${iconHtml || iconText}</div>${mapCat5Html(completionKey,'pin')}`,
                     iconSize: [30, 30],
                     iconAnchor: [15, 15]
                 });
 
                 const additionalMarker = L.marker([location.latitude, location.longitude], {
-                    icon: additionalIcon,
+                    icon: makeAdditionalIcon(),
                     riseOnHover: true,
                     riseOffset: 700
                 }).addTo(buildingMap);
@@ -40292,6 +40426,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     ].filter(Boolean).join(' · ')
                 };
                 additionalMarker._mapPopupRestoreKey = 'additional:' + String(location.latitude) + ',' + String(location.longitude);
+                additionalMarker._refreshCategoryIcon = () => additionalMarker.setIcon(makeAdditionalIcon());
                 additionalMarker._mapTextSnapshot = {
                     deviceCount,
                     complete,
@@ -40382,6 +40517,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     <div class="map-popup-content" style="min-width: 380px; max-width: 460px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
                         <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid ${headerAccent};">
                             <div style="font-weight: bold; font-size: 14px; margin-bottom: 8px; line-height: 1.35; white-space: normal; word-break: break-word;">${String(location.customName || location.label || ('BIN ' + (location.bin || ''))).toUpperCase()}${renderMapAddressCodeBadgeHtml(addressCodeKey)}</div>
+                        <div data-cat5-building="${escapeMapSuggestionHtml(completionKey)}"></div>
                 ${archivedReviewHtml(completionKey)}
                             ${renderMapAddressCodeRowHtml(addressCodeKey)}
                             <div style="display: flex; gap: 6px; justify-content: space-between; flex-wrap: wrap;">
@@ -40902,7 +41038,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 const devicePreview = deviceNumbers.slice(0, 6).join(', ');
                 const moreDevices = deviceNumbers.length > 6 ? ` +${deviceNumbers.length - 6} more` : '';
                 candidates.push({
-                    type: 'Building',
+                    priorityBin: building.bin, type: 'Building',
                     label: building.address,
                     details: `BIN ${building.bin}${code ? ' · Code ' + code : ''}`,
                     devicePreview: devicePreview ? `Devices: ${devicePreview}${moreDevices}` : '',
@@ -40923,7 +41059,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     seen.add(key);
                     const building = resolved.buildings[0];
                     candidates.push({
-                        type: 'Alternate Address',
+                        priorityBin: building.bin, type: 'Alternate Address',
                         label: alias.name,
                         details: `DOB: ${building.address || 'Unknown address'} · BIN ${building.bin}`,
                         devicePreview: `Devices: ${alias.devices.slice(0, 6).join(', ')}${alias.devices.length > 6 ? ' +' + (alias.devices.length - 6) + ' more' : ''}`,
@@ -40949,7 +41085,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                     locationCode ? mapSearchSimilarityScore(query, locationCode) : 0
                 );
                 candidates.push({
-                    type: 'Added Location',
+                    priorityBin: codeKey, type: 'Added Location',
                     label,
                     details: (location.bin ? `BIN ${location.bin}` : (location.type || '')) + (locationCode ? ` · Code ${locationCode}` : ''),
                     devicePreview: Array.isArray(location.devices) && location.devices.length
@@ -40985,7 +41121,7 @@ const cat5Date = parseMapInspectionDate(device.cat5_latest_report_filed);
                 <button type="button"
                         onclick="selectMapSearchSuggestion(decodeURIComponent('${encodeURIComponent(item.value).replace(/'/g, '%27')}'))"
                         style="width: 100%; text-align: left; margin: 0 0 6px 0; padding: 8px 10px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--input-bg); color: var(--text-color); cursor: pointer; font-size: 12px;">
-                    <div style="font-weight: 600;">${escapeMapSuggestionHtml(item.label)}</div>
+                    <div style="font-weight: 600;">${escapeMapSuggestionHtml(item.label)}${item.priorityBin ? mapCat5Html(item.priorityBin) : ''}</div>
                     <div style="font-size: 11px; opacity: 0.75; margin-top: 2px;">${escapeMapSuggestionHtml(item.type)}${item.details ? ' - ' + escapeMapSuggestionHtml(item.details) : ''}</div>
                     ${item.devicePreview ? `<div style="font-size: 11px; opacity: 0.85; margin-top: 3px; color: var(--header-color);">${escapeMapSuggestionHtml(item.devicePreview)}</div>` : ''}
                 </button>
@@ -53084,7 +53220,7 @@ for (const [year,snapshot] of Object.entries(mapInspectionHistory)) {
         const eventLabel=r.filingEvent?(projected?'Estimated filing deadline':'Filing due'):'Inspection';
         return `<article data-id="${r.id}" class="vpCard">
             ${mode==='calendar' && showDue?`<span class="${r.filingEvent?'vpEventDue':'vpEventTest'}">${eventLabel} · ${fmt(r.eventDate)}</span>`:''}
-            <div class="vpLine"><div class="vpIdentity"><button type="button" class="vpAddress" data-map title="View on map">${esc(r.address)}</button>${plannerAddress(r).html}
+            <div class="vpLine"><div class="vpIdentity"><button type="button" class="vpAddress" data-map title="View on map">${esc(r.address)}</button>${plannerAddress(r).html}${mode==='calendar' ? mapCat5Html(r.bin,'label',mapScheduleDateYear(r.d)) : ''}
             <small>${archive?'Archived · ':''}BIN ${esc(r.bin)} · ${r.filed?labels[r.kind]:label} · ${r.device?deviceCopyButton(r.device):'Building'}</small></div>
             <b class="vpBadge vp-${r.state}">${timing}</b></div>
             <div class="vpFacts">
